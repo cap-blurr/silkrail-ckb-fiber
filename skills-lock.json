@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "ckb-ccc-examples-finder": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "a5b2d1d9c2b7892257fdadc57b717dbb923832dd537bb28d70a4ec1f7101090d",
+      "skillPath": "skills/ckb-ccc-examples-finder/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    },
+    "ckb-ccc-fundamentals": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "96c09fa0f8a3a58eb5c040c072c45c806ff86998fa25723a5d550959fd5bc048",
+      "skillPath": "skills/ckb-ccc-fundamentals/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    },
+    "ckb-ccc-playground": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "9005942298cefc6de30ec2abb7a97f7c719e69ba2fbdf9ce52d4706b8c616c0a",
+      "skillPath": "skills/ckb-ccc-playground/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    },
+    "ckb-ccc-signer-setup": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "8dd7f2228d04a7ff51a21bc7d8af2081ff3661e909d05d7a6608770454a71088",
+      "skillPath": "skills/ckb-ccc-signer-setup/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    },
+    "ckb-ccc-spore": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "91dbbc2d932d92c6adc6d85fb333efccfc3784584c261a5f0a6566559202cbe3",
+      "skillPath": "skills/ckb-ccc-spore/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    },
+    "ckb-ccc-transactions": {
+      "commit": "edcfc8b44af964a94823de9ae4cd1e5e059179d2",
+      "computedHash": "4a20d94f3ee8f1b5a2ea404cb89c1545c11091686576d2ce42926649eab061bb",
+      "skillPath": "skills/ckb-ccc-transactions/SKILL.md",
+      "source": "ckb-devrel/ccc",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,120 @@
+/**
+ * ARCHITECTURE:
+ *   ROLE: Shared CKB Testnet, RUSD UDT, Fiber v0.10.1, and cell-layout constants/helpers.
+ *   CALLED BY: scripts/*, apps/api/*, and apps/web/*.
+ *   CALLS: None (pure browser-safe TypeScript constants and integer-string formatters).
+ *   ASSETS & STATE: Defines canonical Testnet RUSD type script, Fiber V2 reserves, and 145B/68B cell byte sizes.
+ *   SECURITY INVARIANT: Uses BigInt fixed-point integer arithmetic only (no floating-point currency math).
+ */
+
+export const CKB_TESTNET_RPC = "https://testnet.ckbapp.dev/" as const;
+export const CKB_TESTNET_EXPLORER = "https://explorer.nervos.org/aggron" as const;
+
+export const FIBER_TESTNET_CURRENCY = "Fibt" as const;
+export const FIBER_BASELINE_VERSION = "0.10.1" as const;
+
+export const RUSD_DECIMALS = 8 as const;
+export const RUSD_UNIT = 100_000_000n;
+export const RUSD_PUBLIC_RELAY_MIN = 2_000_000_000n; // 20 RUSD
+
+export interface SnakeCaseScript {
+  readonly code_hash: `0x${string}`;
+  readonly hash_type: "type" | "data" | "data1" | "data2";
+  readonly args: `0x${string}`;
+}
+
+export interface CamelCaseScript {
+  readonly codeHash: `0x${string}`;
+  readonly hashType: "type" | "data" | "data1" | "data2";
+  readonly args: `0x${string}`;
+}
+
+export const RUSD_TESTNET_TYPE_SCRIPT: SnakeCaseScript = {
+  code_hash: "0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a",
+  hash_type: "type",
+  args: "0x878fcc6f1f08d48e87bb1c3b3d5083f23f8a39c5d5c764f253b55b998526439b",
+} as const;
+
+export const RUSD_TESTNET_TYPE_SCRIPT_CCC: CamelCaseScript = {
+  codeHash: RUSD_TESTNET_TYPE_SCRIPT.code_hash,
+  hashType: RUSD_TESTNET_TYPE_SCRIPT.hash_type,
+  args: RUSD_TESTNET_TYPE_SCRIPT.args,
+} as const;
+
+export const RUSD_CELL_DEP_TYPE_ID: SnakeCaseScript = {
+  code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944",
+  hash_type: "type",
+  args: "0x97d30b723c0b2c66e9cb8d4d0df4ab5d7222cbb00d4a9a2055ce2e5d7f0d8b0f",
+} as const;
+
+export const FIBER_RESERVES = {
+  CKB_NATIVE_SHANNONS: 10_000_000_000n,
+  RUSD_UDT_SHANNONS: 18_100_000_000n,
+  CKB_NATIVE_CKB: 100,
+  RUSD_UDT_CKB: 181,
+} as const;
+
+export type FiberNodeRole = "merchant" | "hub" | "hk-desk";
+
+export interface FiberNodeMeta {
+  readonly role: FiberNodeRole;
+  readonly rpcPort: number;
+  readonly p2pPort: number;
+  readonly announcedName: string;
+  readonly minCkb: number;
+  readonly minRusd: number;
+}
+
+export const FIBER_NODES: Readonly<Record<FiberNodeRole, FiberNodeMeta>> = {
+  merchant: {
+    role: "merchant",
+    rpcPort: 8227,
+    p2pPort: 8228,
+    announcedName: "silkrail-merchant",
+    minCkb: 500,
+    minRusd: 50,
+  },
+  hub: {
+    role: "hub",
+    rpcPort: 8229,
+    p2pPort: 8230,
+    announcedName: "silkrail-hub",
+    minCkb: 500,
+    minRusd: 50,
+  },
+  "hk-desk": {
+    role: "hk-desk",
+    rpcPort: 8231,
+    p2pPort: 8232,
+    announcedName: "silkrail-hk-desk",
+    minCkb: 500,
+    minRusd: 20,
+  },
+} as const;
+
+export const FIBER_TESTNET_BOOTNODES: readonly string[] = [
+  "/ip4/54.179.226.154/tcp/8228/p2p/Qmes1EBD4yNo9Ywkfe6eRw9tG1nVNGLDmMud1xJMsoYFKy",
+  "/ip4/16.163.7.105/tcp/8228/p2p/QmdyQWjPtbK4NWWsvy8s69NGJaQULwgeQDT5ZpNDrTNaeV",
+];
+
+export const TRIPLE_ENTRY_RECEIPT_BYTES = 145 as const;
+export const MERCHANT_BOND_BYTES = 68 as const;
+
+export function formatRusd(raw: bigint): string {
+  const negative = raw < 0n;
+  const abs = negative ? -raw : raw;
+  const whole = abs / RUSD_UNIT;
+  const frac = (abs % RUSD_UNIT).toString().padStart(RUSD_DECIMALS, "0").replace(/0+$/, "");
+  const formatted = frac.length > 0 ? `${whole.toString()}.${frac}` : whole.toString();
+  return negative ? `-${formatted}` : formatted;
+}
+
+export function parseRusd(amountStr: string): bigint {
+  const trimmed = amountStr.trim();
+  if (!/^\d+(\.\d{1,8})?$/.test(trimmed)) {
+    throw new Error(`Invalid RUSD decimal string: "${amountStr}"`);
+  }
+  const [wholePart, fracPart = ""] = trimmed.split(".");
+  const paddedFrac = fracPart.padEnd(RUSD_DECIMALS, "0");
+  return BigInt(wholePart) * RUSD_UNIT + BigInt(paddedFrac);
+}

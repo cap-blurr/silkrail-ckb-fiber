@@ -1,0 +1,29 @@
+[
+  {
+    "role": "merchant",
+    "announcedName": "silkrail-merchant",
+    "address": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq29f2vx4etujzaj7mx4l9f4znkh8p0yu6csj7v2m",
+    "lockHash": "0x6bd16e01a202d29b1ee7156bc1ef75ba9893c5b7e03d760645f051848fa59fc4",
+    "rpcUrl": "http://127.0.0.1:8227",
+    "rpcPort": 8227,
+    "p2pPort": 8228
+  },
+  {
+    "role": "hub",
+    "announcedName": "silkrail-hub",
+    "address": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfqk2kcgxqn432t9tjrvzaljlq8cfrwexg6hptaq",
+    "lockHash": "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968",
+    "rpcUrl": "http://127.0.0.1:8229",
+    "rpcPort": 8229,
+    "p2pPort": 8230
+  },
+  {
+    "role": "hk-desk",
+    "announcedName": "silkrail-hk-desk",
+    "address": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq0dm46ruwcz9q7xh3wvlqhy5csuyjd34vqvt94ul",
+    "lockHash": "0xcc1ec05d1d498eb7d1aba83928dd8d8e26013ad0dd8118660bfa16643bc80ddc",
+    "rpcUrl": "http://127.0.0.1:8231",
+    "rpcPort": 8231,
+    "p2pPort": 8232
+  }
+]

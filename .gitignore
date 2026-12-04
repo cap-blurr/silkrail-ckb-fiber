@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Fiber node private keys, stores & runtime logs
+fiber-nodes/**/ckb/key
+fiber-nodes/**/fiber/store/
+fiber-nodes/**/ckb/store/
+fiber-nodes/**/*.log
+
+# Build artifacts
+dist/
+.next/
+out/
+*.tsbuildinfo
+contracts/target/
+contracts/build/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

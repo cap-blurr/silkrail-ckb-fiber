@@ -1,0 +1,19 @@
+{
+  "name": "silkrail-ckb-fiber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "contracts:build": "wsl -d Ubuntu -- bash -lc \"make -C contracts build\"",
+    "contracts:test": "wsl -d Ubuntu -- bash -lc \"make -C contracts test\"",
+    "smoke": "pnpm --dir scripts run smoke"
+  }
+}
