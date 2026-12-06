@@ -1,0 +1,30 @@
+{
+  "network": "testnet",
+  "deployedAt": "2026-12-06T22:07:53.783Z",
+  "deployerAddress": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq0dm46ruwcz9q7xh3wvlqhy5csuyjd34vqvt94ul",
+  "orchestratorLockHash": "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968",
+  "tripleEntryReceiptType": {
+    "codeHash": "0x8a01fc0996aa50f2952b312e9347cdf2b74ca3a402df08814f6d16ab4ec40bed",
+    "hashType": "type",
+    "typeIdArgs": "0x50c4f0725eace816efeacd92d74b8a715c7d41261e15a632031193c75357eb66",
+    "cellDepOutPoint": {
+      "txHash": "0x10a3bbcbe8b67fe78615dc9e4b85e7ccde6d164def66de56ebc31458ca669c19",
+      "index": 0
+    },
+    "deployTxHash": "0x10a3bbcbe8b67fe78615dc9e4b85e7ccde6d164def66de56ebc31458ca669c19",
+    "explorerUrl": "https://explorer.nervos.org/aggron/transaction/0x10a3bbcbe8b67fe78615dc9e4b85e7ccde6d164def66de56ebc31458ca669c19",
+    "binarySizeBytes": 30320
+  },
+  "merchantBondType": {
+    "codeHash": "0xe87fafe206a0607894f839f6c6c2c79f4c25071fef2ecf822312d8431980aa18",
+    "hashType": "type",
+    "typeIdArgs": "0x9357f3e41f8285c99fae6f0468d93fe5a4ecad38338f4d62a49d60d4dd242cce",
+    "cellDepOutPoint": {
+      "txHash": "0x3e854494e7f8f8a2789f5c0051e5685a37fcf07c5871ec0051120356d0c388db",
+      "index": 0
+    },
+    "deployTxHash": "0x3e854494e7f8f8a2789f5c0051e5685a37fcf07c5871ec0051120356d0c388db",
+    "explorerUrl": "https://explorer.nervos.org/aggron/transaction/0x3e854494e7f8f8a2789f5c0051e5685a37fcf07c5871ec0051120356d0c388db",
+    "binarySizeBytes": 24864
+  }
+}

@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "contracts/merchant-bond-type",
+    "contracts/triple-entry-receipt-type",
+    "tests",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = 0
+overflow-checks = true
+strip = true

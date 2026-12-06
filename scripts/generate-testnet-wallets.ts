@@ -13,11 +13,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ccc } from "@ckb-ccc/shell";
 import {
+  ACTIVE_FIBER_USD_SYMBOL,
   CKB_TESTNET_RPC,
   FIBER_NODES,
   FIBER_TESTNET_BOOTNODES,
   RUSD_CELL_DEP_TYPE_ID,
   RUSD_TESTNET_TYPE_SCRIPT,
+  SUSD_TESTNET_TYPE_SCRIPT,
+  XUDT_TESTNET_CELL_DEP_TYPE_ID,
   type FiberNodeRole,
 } from "@silkrail/shared";
 
@@ -44,7 +47,7 @@ function buildFnnConfigYaml(role: FiberNodeRole): string {
   announced_node_name: "${meta.announcedName}"
   bootnode_addrs:
 ${bootnodesYaml}
-  announce_listening_addr: false
+  announce_listening_addr: true
   chain: testnet
   scripts:
     - name: FundingLock
@@ -82,6 +85,17 @@ rpc:
 ckb:
   rpc_url: "${CKB_TESTNET_RPC}"
   udt_whitelist:
+    - name: ${ACTIVE_FIBER_USD_SYMBOL}
+      script:
+        code_hash: ${SUSD_TESTNET_TYPE_SCRIPT.code_hash}
+        hash_type: ${SUSD_TESTNET_TYPE_SCRIPT.hash_type}
+        args: ${SUSD_TESTNET_TYPE_SCRIPT.args}
+      cell_deps:
+        - type_id:
+            code_hash: ${XUDT_TESTNET_CELL_DEP_TYPE_ID.code_hash}
+            hash_type: ${XUDT_TESTNET_CELL_DEP_TYPE_ID.hash_type}
+            args: ${XUDT_TESTNET_CELL_DEP_TYPE_ID.args}
+      auto_accept_amount: 1000000000
     - name: RUSD
       script:
         code_hash: ${RUSD_TESTNET_TYPE_SCRIPT.code_hash}

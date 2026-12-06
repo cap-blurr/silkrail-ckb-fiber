@@ -13,7 +13,8 @@ fiber-nodes/**/fiber/store/
 fiber-nodes/**/ckb/store/
 fiber-nodes/**/*.log
 
-# Build artifacts
+# Build artifacts & local runtime state
+apps/api/data/
 dist/
 .next/
 out/

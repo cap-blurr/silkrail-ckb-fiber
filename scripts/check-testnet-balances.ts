@@ -12,6 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ccc } from "@ckb-ccc/shell";
 import {
+  ACTIVE_FIBER_USD_SCRIPT_CCC,
+  ACTIVE_FIBER_USD_SYMBOL,
   CKB_TESTNET_RPC,
   FIBER_NODES,
   RUSD_TESTNET_TYPE_SCRIPT_CCC,
@@ -31,16 +33,13 @@ interface PublicWalletRecord {
   rpcUrl: string;
 }
 
-async function getRusdBalance(
+async function getUdtBalance(
   client: ccc.ClientPublicTestnet,
   lock: ccc.Script,
+  udtType: ccc.ScriptLike,
 ): Promise<bigint> {
   let total = 0n;
-  for await (const cell of client.findCellsByLock(
-    lock,
-    RUSD_TESTNET_TYPE_SCRIPT_CCC,
-    true,
-  )) {
+  for await (const cell of client.findCellsByLock(lock, udtType, true)) {
     const dataBytes = ccc.bytesFrom(cell.outputData);
     if (dataBytes.length >= 16) {
       total += ccc.udtBalanceFrom(cell.outputData);
@@ -67,24 +66,22 @@ async function main(): Promise<void> {
     const meta = FIBER_NODES[rec.role];
     const { script: lock } = await ccc.Address.fromString(rec.address, client);
     const ckbShannons = await client.getBalanceSingle(lock);
-    const rusdRaw = await getRusdBalance(client, lock);
+    const activeUsdRaw = await getUdtBalance(client, lock, ACTIVE_FIBER_USD_SCRIPT_CCC);
+    const rusdRaw = await getUdtBalance(client, lock, RUSD_TESTNET_TYPE_SCRIPT_CCC);
 
     const minCkbShannons = ccc.fixedPointFrom(String(meta.minCkb));
-    const minRusdRaw = parseRusd(String(meta.minRusd));
-    const ready = ckbShannons >= minCkbShannons && rusdRaw >= minRusdRaw;
+    const minUsdRaw = parseRusd(String(meta.minRusd));
+    const ready = ckbShannons >= minCkbShannons && (activeUsdRaw >= minUsdRaw || rusdRaw >= minUsdRaw);
     if (!ready) allReady = false;
 
     const status = ready ? "READY" : "NEEDS FUNDING";
     console.log(
-      `${rec.role.padEnd(8)} | ${rec.address} | CKB: ${ccc.fixedPointToString(ckbShannons).padStart(10)} | RUSD: ${formatRusd(rusdRaw).padStart(10)} | [${status}]`,
+      `${rec.role.padEnd(8)} | ${rec.address} | CKB: ${ccc.fixedPointToString(ckbShannons).padStart(10)} | ${ACTIVE_FIBER_USD_SYMBOL}: ${formatRusd(activeUsdRaw).padStart(8)} | RUSD: ${formatRusd(rusdRaw).padStart(6)} | [${status}]`,
     );
   }
 
   if (!allReady) {
-    console.log("\nFunding instructions:");
-    console.log("  1. CKB  : https://faucet.nervos.org/ (10,000 CKB each)");
-    console.log("  2. RUSD : https://testnet0815.stablepp.xyz/faucet (>=50 merchant, >=50 hub, >=20 hk-desk)");
-    console.log("     Tip  : Or send >=125 RUSD to hub and run: pnpm --dir scripts run rusd:distribute");
+    console.log(`\nRun "pnpm --dir scripts run usd:mint" to mint Testnet ${ACTIVE_FIBER_USD_SYMBOL} (xUDT) from hub.`);
   }
 }
 

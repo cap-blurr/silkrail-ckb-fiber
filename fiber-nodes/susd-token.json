@@ -1,0 +1,22 @@
+{
+  "symbol": "sUSD",
+  "name": "SilkRail Testnet USD",
+  "decimals": 8,
+  "mintTxHash": "0x3c87285cb3bda1defe2dd2e0810eb7488bb32b1158ce6a17b8f0ace102f03c59",
+  "explorerUrl": "https://explorer.nervos.org/aggron/transaction/0x3c87285cb3bda1defe2dd2e0810eb7488bb32b1158ce6a17b8f0ace102f03c59",
+  "typeScript": {
+    "code_hash": "0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb",
+    "hash_type": "type",
+    "args": "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b996800000000"
+  },
+  "cellDepTypeId": {
+    "code_hash": "0x00000000000000000000000000000000000000000000000000545950455f4944",
+    "hash_type": "type",
+    "args": "0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae"
+  },
+  "initialSupply": {
+    "merchant": "2000",
+    "hub": "5000",
+    "hk-desk": "3000"
+  }
+}

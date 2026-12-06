@@ -1,0 +1,49 @@
+/**
+ * ARCHITECTURE:
+ *   ROLE: Express router serving the 25+ Merchant Bond Pool Marketplace and Atomic Multi-Merchant Basket Allocator.
+ *   CALLED BY: apps/api/src/index.ts (mounted at /api/pools) and apps/web InvestorPoolMarketTab.
+ *   CALLS: pool-allocator.ts (getCuratedPoolsSummary, allocateDiversifiedBasket), traceStore.
+ *   ASSETS & STATE: Returns Senior/Balanced/Junior tranches, <=5% concentration metrics, and mints atomic BondShare xUDT baskets.
+ *   SECURITY INVARIANT: Validates tranche enum & positive USD allocation; zero shared-pool mutable CKB cell contention.
+ */
+
+import { Router } from "express";
+import type { PoolTranche } from "@silkrail/shared";
+import { traceStore } from "../store/trace-log.js";
+import { allocateDiversifiedBasket, getCuratedPoolsSummary } from "../services/pool-allocator.js";
+
+export const poolsRouter = Router();
+
+poolsRouter.get("/", (_req, res) => {
+  res.json({
+    ...getCuratedPoolsSummary(),
+    allocations: traceStore.getAllocations(),
+    coupons: traceStore.getCoupons(),
+  });
+});
+
+poolsRouter.post("/allocate", async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      investorAddress?: string;
+      amountUsd?: number;
+      amountUsdCents?: number;
+      tranche?: PoolTranche;
+    };
+    const tranche: PoolTranche =
+      body.tranche === "SENIOR" || body.tranche === "JUNIOR" ? body.tranche : "BALANCED";
+    const amountUsdCents = Math.max(
+      10_000,
+      Math.round(body.amountUsdCents ?? (body.amountUsd ? Number(body.amountUsd) * 100 : 50_000)),
+    );
+
+    const allocation = await allocateDiversifiedBasket({
+      investorAddress: body.investorAddress,
+      amountUsdCents,
+      tranche,
+    });
+    res.status(201).json({ allocation });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});

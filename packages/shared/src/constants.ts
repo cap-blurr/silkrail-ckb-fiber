@@ -7,7 +7,8 @@
  *   SECURITY INVARIANT: Uses BigInt fixed-point integer arithmetic only (no floating-point currency math).
  */
 
-export const CKB_TESTNET_RPC = "https://testnet.ckbapp.dev/" as const;
+export const CKB_TESTNET_RPC = "https://testnet.ckb.dev/" as const;
+export const CKB_TESTNET_RPC_FALLBACK = "https://testnet.ckbapp.dev/" as const;
 export const CKB_TESTNET_EXPLORER = "https://explorer.nervos.org/aggron" as const;
 
 export const FIBER_TESTNET_CURRENCY = "Fibt" as const;
@@ -46,6 +47,36 @@ export const RUSD_CELL_DEP_TYPE_ID: SnakeCaseScript = {
   hash_type: "type",
   args: "0x97d30b723c0b2c66e9cb8d4d0df4ab5d7222cbb00d4a9a2055ce2e5d7f0d8b0f",
 } as const;
+
+export const XUDT_TESTNET_CODE_HASH =
+  "0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb" as const;
+
+export const XUDT_TESTNET_CELL_DEP_TYPE_ID: SnakeCaseScript = {
+  code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944",
+  hash_type: "type",
+  args: "0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae",
+} as const;
+
+// SilkRail Testnet USD (sUSD) — official KnownScript.XUdt minted by hub lock_hash + 00000000 flags
+// Used on Testnet because Stable++ RUSD Testnet entered Recovery Mode / Faucet Error #26.
+export const SUSD_ISSUER_LOCK_HASH =
+  "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968" as const;
+
+export const SUSD_TESTNET_TYPE_SCRIPT: SnakeCaseScript = {
+  code_hash: XUDT_TESTNET_CODE_HASH,
+  hash_type: "type",
+  args: `${SUSD_ISSUER_LOCK_HASH}00000000`,
+} as const;
+
+export const SUSD_TESTNET_TYPE_SCRIPT_CCC: CamelCaseScript = {
+  codeHash: SUSD_TESTNET_TYPE_SCRIPT.code_hash,
+  hashType: SUSD_TESTNET_TYPE_SCRIPT.hash_type,
+  args: SUSD_TESTNET_TYPE_SCRIPT.args,
+} as const;
+
+export const ACTIVE_FIBER_USD_SYMBOL = "sUSD" as const;
+export const ACTIVE_FIBER_USD_SCRIPT: SnakeCaseScript = SUSD_TESTNET_TYPE_SCRIPT;
+export const ACTIVE_FIBER_USD_SCRIPT_CCC: CamelCaseScript = SUSD_TESTNET_TYPE_SCRIPT_CCC;
 
 export const FIBER_RESERVES = {
   CKB_NATIVE_SHANNONS: 10_000_000_000n,

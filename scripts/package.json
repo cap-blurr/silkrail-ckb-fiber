@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "wallets:generate": "tsx generate-testnet-wallets.ts",
+    "usd:mint": "tsx mint-test-usd.ts",
     "balances:check": "tsx check-testnet-balances.ts",
     "rusd:distribute": "tsx distribute-rusd.ts",
     "fiber:setup": "tsx setup-fiber-channels.ts",
+    "contracts:deploy": "tsx deploy-contracts.ts",
     "smoke": "tsx e2e-smoke.ts",
     "build": "tsc --noEmit",
     "test": "node -e \"console.log('scripts typechecked')\""

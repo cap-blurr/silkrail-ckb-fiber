@@ -4,7 +4,7 @@ fiber:
   bootnode_addrs:
     - "/ip4/54.179.226.154/tcp/8228/p2p/Qmes1EBD4yNo9Ywkfe6eRw9tG1nVNGLDmMud1xJMsoYFKy"
     - "/ip4/16.163.7.105/tcp/8228/p2p/QmdyQWjPtbK4NWWsvy8s69NGJaQULwgeQDT5ZpNDrTNaeV"
-  announce_listening_addr: false
+  announce_listening_addr: true
   chain: testnet
   scripts:
     - name: FundingLock
@@ -40,8 +40,19 @@ fiber:
 rpc:
   listening_addr: "127.0.0.1:8229"
 ckb:
-  rpc_url: "https://testnet.ckbapp.dev/"
+  rpc_url: "https://testnet.ckb.dev/"
   udt_whitelist:
+    - name: sUSD
+      script:
+        code_hash: 0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb
+        hash_type: type
+        args: 0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b996800000000
+      cell_deps:
+        - type_id:
+            code_hash: 0x00000000000000000000000000000000000000000000000000545950455f4944
+            hash_type: type
+            args: 0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae
+      auto_accept_amount: 1000000000
     - name: RUSD
       script:
         code_hash: 0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a

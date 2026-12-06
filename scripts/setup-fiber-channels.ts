@@ -1,32 +1,40 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Connects merchant<->hub<->hk-desk peers, opens 30 RUSD channels, and runs a 1 RUSD Hold Invoice smoke test.
- *   CALLED BY: pnpm --dir scripts run fiber:setup (Phase 1 verification gate).
+ *   ROLE: Connects merchant<->hub<->hk-desk peers, opens public 100 sUSD channels, and runs a 1 sUSD Hold Invoice test.
+ *   CALLED BY: pnpm --dir scripts run fiber:setup (Phase 1B verification gate).
  *   CALLS: ./fiber-rpc.ts (FiberNodeClient over JSON-RPC to 8227, 8229, 8231).
- *   ASSETS & STATE: Opens 30 RUSD Fiber channels (reserving 181 CKB/side) and settles a 1 RUSD Hold Invoice.
- *   SECURITY INVARIANT: Uses crypto.randomBytes(32) preimage + sha256 payment_hash; verifies Inflight state before settleInvoice.
+ *   ASSETS & STATE: Opens live Testnet sUSD channels (reserving 181 CKB/side) and settles a 1 sUSD Hold Invoice.
+ *   SECURITY INVARIANT: Generates 32B crypto.randomBytes preimage + sha256 paymentHash; verifies Inflight before settleInvoice.
  */
 
 import crypto from "node:crypto";
-import { FIBER_NODES, RUSD_UNIT, formatRusd, parseRusd } from "@silkrail/shared";
+import {
+  ACTIVE_FIBER_USD_SYMBOL,
+  FIBER_NODES,
+  RUSD_UNIT,
+  formatRusd,
+  parseRusd,
+} from "@silkrail/shared";
 import { FiberNodeClient } from "./fiber-rpc.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForChannelReady(
   client: FiberNodeClient,
-  peerId: string,
+  pubkey: string,
   label: string,
-  timeoutMs = 180_000,
+  timeoutMs = 240_000,
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const channels = await client.listChannels(peerId, false);
+    const channels = await client.listChannels(pubkey, false);
     const ready = channels.find(
-      (c) => c.state.stateName.toUpperCase() === "CHANNEL_READY" && c.enabled,
+      (c) => c.state.stateName.replace(/_/g, "").toUpperCase() === "CHANNELREADY" && c.enabled,
     );
     if (ready) {
-      console.log(`[${label}] ChannelReady: ${ready.channelId} (local=${formatRusd(BigInt(ready.localBalance))} RUSD)`);
+      console.log(
+        `[${label}] CHANNEL_READY: ${ready.channelId} | local=${formatRusd(BigInt(ready.localBalance))} ${ACTIVE_FIBER_USD_SYMBOL} | remote=${formatRusd(BigInt(ready.remoteBalance))} ${ACTIVE_FIBER_USD_SYMBOL}`,
+      );
       return ready.channelId;
     }
     const pending = channels[0]?.state?.stateName ?? "WAITING_FOR_FUNDING";
@@ -38,19 +46,20 @@ async function waitForChannelReady(
 
 async function ensureChannel(
   sender: FiberNodeClient,
-  receiverPeerId: string,
-  fundingRusd: bigint,
+  receiverPubkey: string,
+  fundingAmount: bigint,
   label: string,
 ): Promise<string> {
-  const existing = await sender.listChannels(receiverPeerId, false);
+  const existing = await sender.listChannels(receiverPubkey, false);
   const active = existing.find((c) => !c.state.stateName.toUpperCase().includes("SHUTTING"));
   if (!active) {
-    console.log(`[${label}] Opening ${formatRusd(fundingRusd)} RUSD channel...`);
-    await sender.openRusdChannel(receiverPeerId, fundingRusd, false);
+    console.log(`[${label}] Opening public ${formatRusd(fundingAmount)} ${ACTIVE_FIBER_USD_SYMBOL} channel...`);
+    const res = await sender.openUsdChannel(receiverPubkey, fundingAmount, true);
+    console.log(`[${label}] temporary_channel_id=${res.temporaryChannelId}`);
   } else {
     console.log(`[${label}] Existing channel found (${active.state.stateName}).`);
   }
-  return waitForChannelReady(sender, receiverPeerId, label);
+  return waitForChannelReady(sender, receiverPubkey, label);
 }
 
 async function main(): Promise<void> {
@@ -64,31 +73,30 @@ async function main(): Promise<void> {
     hkDesk.getNodeInfo(),
   ]);
 
-  console.log("Connected nodes:");
-  console.log(`  merchant : ${mInfo.nodeId}`);
-  console.log(`  hub      : ${hInfo.nodeId}`);
-  console.log(`  hk-desk  : ${dInfo.nodeId}`);
+  console.log("Connected Fiber v0.10.1 nodes:");
+  console.log(`  merchant : ${mInfo.pubkey}`);
+  console.log(`  hub      : ${hInfo.pubkey}`);
+  console.log(`  hk-desk  : ${dInfo.pubkey}`);
 
-  const hubAddr = hInfo.addresses[0] ?? `/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}/p2p/${hInfo.nodeId}`;
-  const deskAddr = dInfo.addresses[0] ?? `/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}/p2p/${dInfo.nodeId}`;
-
-  await merchant.connectPeer(hubAddr, true);
-  await hub.connectPeer(deskAddr, true);
+  await merchant.connectPeer(`/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}`, false);
+  await hub.connectPeer(`/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}`, false);
+  await sleep(1_500);
   console.log("Peers connected: merchant <-> hub <-> hk-desk");
 
-  const channelAmount = parseRusd("30");
-  await ensureChannel(merchant, hInfo.nodeId, channelAmount, "merchant->hub");
-  await ensureChannel(hub, dInfo.nodeId, channelAmount, "hub->hk-desk");
+  // Fund 100 sUSD per hop (plenty for multiple Hold Invoices + micro-coupon streams)
+  const channelAmount = parseRusd("100");
+  await ensureChannel(merchant, hInfo.pubkey, channelAmount, "merchant->hub");
+  await ensureChannel(hub, dInfo.pubkey, channelAmount, "hub->hk-desk");
 
-  // Give gossip a moment to synchronize route graph across the 2 hops
-  await sleep(3_000);
+  // Wait briefly for channel announcements to propagate across the 2-hop graph
+  await sleep(4_000);
 
-  // 1 RUSD Hold Invoice Smoke Test
+  // 1 sUSD Multi-Hop Hold Invoice Smoke Test
   const preimageBytes = crypto.randomBytes(32);
   const preimage = `0x${preimageBytes.toString("hex")}` as const;
   const paymentHash = `0x${crypto.createHash("sha256").update(preimageBytes).digest("hex")}` as const;
 
-  console.log("\n=== Running 1 RUSD Multi-Hop Hold Invoice Smoke Test ===");
+  console.log(`\n=== Running 1 ${ACTIVE_FIBER_USD_SYMBOL} Multi-Hop Hold Invoice Smoke Test ===`);
   console.log(`paymentHash : ${paymentHash}`);
 
   const invoiceRes = await hkDesk.newHoldInvoice({
@@ -99,11 +107,26 @@ async function main(): Promise<void> {
   });
   console.log(`Hold Invoice: ${invoiceRes.invoiceAddress}`);
 
-  await merchant.sendPayment(invoiceRes.invoiceAddress);
+  // Send payment with brief retry in case gossip graph is still indexing the fresh channel
+  let sent = false;
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    try {
+      const res = await merchant.sendPayment(invoiceRes.invoiceAddress);
+      console.log(`sendPayment initiated: status=${res.status}`);
+      sent = true;
+      break;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`Attempt ${attempt}/6 waiting for route graph sync: ${msg}`);
+      await sleep(3_000);
+    }
+  }
+  if (!sent) {
+    throw new Error("Could not route multi-hop payment after waiting for channel graph sync.");
+  }
 
-  // Verify TLC locks in Inflight status before revealing preimage
   let inflightSeen = false;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const pay = await merchant.getPayment(paymentHash);
     if (pay.status === "Inflight") {
       inflightSeen = true;
@@ -119,22 +142,44 @@ async function main(): Promise<void> {
     throw new Error("Hold payment never reached Inflight state.");
   }
 
+  // Wait for the multi-hop TLC to arrive at hk-desk (invoice status: Open -> Received)
+  let receivedAtDesk = false;
+  for (let i = 0; i < 40; i++) {
+    const inv = await hkDesk.getInvoice(paymentHash);
+    if (inv.status === "Received") {
+      receivedAtDesk = true;
+      console.log(`HK Desk invoice status: ${inv.status} (Hold TLC held at destination!)`);
+      break;
+    }
+    await sleep(300);
+  }
+  if (!receivedAtDesk) {
+    throw new Error("Timed out waiting for hk-desk Hold Invoice status to reach Received.");
+  }
+
   // Reveal preimage on hk-desk -> atomic settlement
   await hkDesk.settleInvoice(paymentHash, preimage);
-  console.log("Preimage revealed via settleInvoice; polling for Success...");
+  console.log("Preimage revealed via settle_invoice; polling for Success...");
 
   for (let i = 0; i < 30; i++) {
     const pay = await merchant.getPayment(paymentHash);
     if (pay.status === "Success") {
       console.log(`Payment status: ${pay.status} (fee=${pay.fee})`);
+      const [mCh, hCh] = await Promise.all([
+        merchant.listChannels(hInfo.pubkey, false),
+        hub.listChannels(dInfo.pubkey, false),
+      ]);
+      console.log(
+        `Updated merchant->hub local=${formatRusd(BigInt(mCh[0].localBalance))} ${ACTIVE_FIBER_USD_SYMBOL}, hub->hk-desk local=${formatRusd(BigInt(hCh[0].localBalance))} ${ACTIVE_FIBER_USD_SYMBOL}`,
+      );
       return;
     }
     if (pay.status === "Failed") {
-      throw new Error(`Payment failed after settleInvoice: ${pay.failedError ?? "unknown error"}`);
+      throw new Error(`Payment failed after settle_invoice: ${pay.failedError ?? "unknown error"}`);
     }
     await sleep(500);
   }
-  throw new Error("Timed out waiting for Success after settleInvoice.");
+  throw new Error("Timed out waiting for Success after settle_invoice.");
 }
 
 main().catch((err) => {
