@@ -4,7 +4,7 @@
  *   CALLED BY: apps/api/src/routes/bonds.ts (Step 10).
  *   CALLS: @ckb-ccc/shell (KnownScript.XUdt, Transaction.from), credit-engine.ts, encodeMerchantBond, traceStore.
  *   ASSETS & STATE: Mints 68B MerchantBondCell + BondShare xUDT ($1 face value, 8 decimals) on CKB Public Testnet.
- *   SECURITY INVARIANT: Enforces principal <= 35% * verified90dVolume on both TypeScript and deployed Rust merchant-bond-type.
+ *   SECURITY INVARIANT: The API filters receipts to 90 days. The deployed script caps principal at 35% of the supplied receipt volume.
  */
 
 import crypto from "node:crypto";
@@ -30,19 +30,14 @@ export async function issueMerchantBond(params: {
   const credit = await computeCreditScore();
   if (credit.verified90dVolumeCents <= 0 || credit.receiptCount === 0) {
     throw new Error(
-      "Cannot issue MerchantBond: at least 1 settled onchain TripleEntryReceiptCell is required first.",
+      "Bond issuance requires a verified merchant receipt settled within the last 90 days.",
     );
   }
 
-  const maxAllowed = Math.floor((credit.verified90dVolumeCents * 35) / 100);
-  const principalUsdCents = Math.min(
-    maxAllowed,
-    Math.max(100, params.principalUsdCents ?? maxAllowed),
-  );
-  if (principalUsdCents * 100 > credit.verified90dVolumeCents * 35) {
-    throw new Error(
-      `Principal ($${(principalUsdCents / 100).toFixed(2)}) exceeds 35% cap of verified 90d volume ($${(credit.verified90dVolumeCents / 100).toFixed(2)}).`,
-    );
+  const maxAllowed = credit.maxBondCapUsdCents;
+  const principalUsdCents = params.principalUsdCents ?? maxAllowed;
+  if (!Number.isSafeInteger(principalUsdCents) || principalUsdCents <= 0 || principalUsdCents > maxAllowed) {
+    throw new Error(`Bond principal must be positive whole cents within the merchant's scored limit of $${(maxAllowed / 100).toFixed(2)}.`);
   }
 
   const couponBps = params.couponBps ?? (credit.suggestedCouponBps || 1450);

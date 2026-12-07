@@ -2,9 +2,9 @@
  * ARCHITECTURE:
  *   ROLE: Indexes live CKB Testnet 145B TripleEntryReceiptCells and computes deterministic Credit Score (0-100) & Bond Cap.
  *   CALLED BY: apps/api/src/routes/bonds.ts and apps/api/src/services/bond-service.ts.
- *   CALLS: @ckb-ccc/shell (findCellsByType / findCellsByLock), @silkrail/shared (decodeTripleEntryReceipt), traceStore.
+ *   CALLS: @ckb-ccc/shell (findCellsByType), @silkrail/shared (decodeTripleEntryReceipt), traceStore.
  *   ASSETS & STATE: Read-only onchain CKB receipt scan + Fiber repayment history -> Tier A/B/C/D & max 35% bond cap.
- *   SECURITY INVARIANT: Authenticates receipt cells by deployed Type Script when available and deduplicates by paymentHash.
+ *   SECURITY INVARIANT: Authenticates receipt cells by deployed Type Script and deduplicates by paymentHash.
  */
 
 import { ccc } from "@ckb-ccc/shell";
@@ -31,46 +31,30 @@ export async function computeCreditScore(
   const receiptOutPoints: Array<{ txHash: Hex32; index: number }> = [];
   let verified90dVolumeCents = 0;
 
-  if (deployed) {
-    const receiptType = ccc.Script.from({
-      codeHash: deployed.tripleEntryReceiptType.codeHash,
-      hashType: deployed.tripleEntryReceiptType.hashType,
-      args: hubWallet.lockHash,
+  if (!deployed) {
+    throw new Error("Credit scoring requires the deployed receipt type to verify on-chain receipts.");
+  }
+  const asOf = BigInt(Math.floor(Date.now() / 1000));
+  const windowStart = asOf - 90n * 24n * 60n * 60n;
+  const receiptType = ccc.Script.from({
+    codeHash: deployed.tripleEntryReceiptType.codeHash,
+    hashType: deployed.tripleEntryReceiptType.hashType,
+    args: hubWallet.lockHash,
+  });
+  for await (const cell of client.findCellsByType(receiptType, true)) {
+    const raw = ccc.bytesFrom(cell.outputData);
+    if (raw.length !== TRIPLE_ENTRY_RECEIPT_BYTES || raw[0] !== 1) continue;
+    const parsed = decodeTripleEntryReceipt(raw);
+    if (parsed.merchantLockHash.toLowerCase() !== merchantLockHash.toLowerCase()) continue;
+    if (parsed.settledAt < windowStart || parsed.settledAt > asOf) continue;
+    if (seenPayments.has(parsed.paymentHash)) continue;
+    seenPayments.add(parsed.paymentHash);
+    uniqueSuppliers.add(parsed.supplierIdHash);
+    verified90dVolumeCents += Number(parsed.usdCents);
+    receiptOutPoints.push({
+      txHash: cell.outPoint.txHash as Hex32,
+      index: Number(cell.outPoint.index),
     });
-    for await (const cell of client.findCellsByType(receiptType, true)) {
-      const raw = ccc.bytesFrom(cell.outputData);
-      if (raw.length !== TRIPLE_ENTRY_RECEIPT_BYTES) continue;
-      const parsed = decodeTripleEntryReceipt(raw);
-      if (parsed.merchantLockHash.toLowerCase() !== merchantLockHash.toLowerCase()) continue;
-      if (seenPayments.has(parsed.paymentHash)) continue;
-      seenPayments.add(parsed.paymentHash);
-      uniqueSuppliers.add(parsed.supplierIdHash);
-      verified90dVolumeCents += Number(parsed.usdCents);
-      receiptOutPoints.push({
-        txHash: cell.outPoint.txHash as Hex32,
-        index: Number(cell.outPoint.index),
-      });
-    }
-  } else {
-    const { script: merchantLock } = await ccc.Address.fromString(merchantWallet.address, client);
-    for await (const cell of client.findCellsByLock(merchantLock, null, true)) {
-      const raw = ccc.bytesFrom(cell.outputData);
-      if (raw.length !== TRIPLE_ENTRY_RECEIPT_BYTES || raw[0] !== 1) continue;
-      try {
-        const parsed = decodeTripleEntryReceipt(raw);
-        if (parsed.merchantLockHash.toLowerCase() !== merchantLockHash.toLowerCase()) continue;
-        if (seenPayments.has(parsed.paymentHash)) continue;
-        seenPayments.add(parsed.paymentHash);
-        uniqueSuppliers.add(parsed.supplierIdHash);
-        verified90dVolumeCents += Number(parsed.usdCents);
-        receiptOutPoints.push({
-          txHash: cell.outPoint.txHash as Hex32,
-          index: Number(cell.outPoint.index),
-        });
-      } catch {
-        // Ignore non-receipt cells
-      }
-    }
   }
 
   const receiptCount = seenPayments.size;

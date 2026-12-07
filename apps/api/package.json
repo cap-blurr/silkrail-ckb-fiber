@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "build": "tsc --noEmit",
-    "test": "node -e \"console.log('api typecheck passed')\""
+    "test": "node --import tsx --test tests/*.test.mjs"
   },
   "dependencies": {
     "@ckb-ccc/fiber": "0.0.0-canary-20260330023358",
