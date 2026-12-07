@@ -7,9 +7,7 @@
  *   SECURITY INVARIANT: Loads root .env strictly on server side; binds Fiber RPCs strictly on localhost; discloses simulation badges.
  */
 
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import dotenv from "dotenv";
+import "./env.js";
 import cors from "cors";
 import express from "express";
 import { loadDeployedScripts, loadPublicWallets } from "./services/ckb-env.js";
@@ -18,9 +16,6 @@ import { bondsRouter } from "./routes/bonds.js";
 import { poolsRouter } from "./routes/pools.js";
 import { tradesRouter } from "./routes/trades.js";
 import { xrayRouter } from "./routes/xray.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, "..", "..", "..", ".env") });
 
 const app = express();
 const port = Number(process.env.API_PORT || 4000);

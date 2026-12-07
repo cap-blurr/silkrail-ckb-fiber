@@ -13,7 +13,7 @@ import { ccc } from "@ckb-ccc/shell";
 import {
   ACTIVE_FIBER_USD_SCRIPT,
   ACTIVE_FIBER_USD_SYMBOL,
-  FIBER_NODES,
+  fiberRpcUrl,
   FIBER_TESTNET_CURRENCY,
   formatRusd,
   parseRusd,
@@ -117,13 +117,13 @@ export class FiberOrchestrator {
 
   constructor() {
     this.merchant = new LiveFiberRpc(
-      process.env.FIBER_MERCHANT_RPC || `http://127.0.0.1:${FIBER_NODES.merchant.rpcPort}`,
+      fiberRpcUrl("merchant", process.env),
     );
     this.hub = new LiveFiberRpc(
-      process.env.FIBER_HUB_RPC || `http://127.0.0.1:${FIBER_NODES.hub.rpcPort}`,
+      fiberRpcUrl("hub", process.env),
     );
     this.hkDesk = new LiveFiberRpc(
-      process.env.FIBER_HK_DESK_RPC || `http://127.0.0.1:${FIBER_NODES["hk-desk"].rpcPort}`,
+      fiberRpcUrl("hk-desk", process.env),
     );
   }
 

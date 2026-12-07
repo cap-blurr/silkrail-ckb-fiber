@@ -7,10 +7,14 @@
  *   SECURITY INVARIANT: Generates 32B crypto.randomBytes preimage + sha256 paymentHash; verifies Inflight before settleInvoice.
  */
 
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import {
   ACTIVE_FIBER_USD_SYMBOL,
   FIBER_NODES,
+  fiberRpcUrl,
+  isPaymentAsset,
   RUSD_UNIT,
   formatRusd,
   parseRusd,
@@ -29,7 +33,7 @@ async function waitForChannelReady(
   while (Date.now() < deadline) {
     const channels = await client.listChannels(pubkey, false);
     const ready = channels.find(
-      (c) => c.state.stateName.replace(/_/g, "").toUpperCase() === "CHANNELREADY" && c.enabled,
+      (c) => isPaymentAsset(c.fundingUdtTypeScript) && c.state.stateName.replace(/_/g, "").toUpperCase() === "CHANNELREADY" && c.enabled,
     );
     if (ready) {
       console.log(
@@ -51,7 +55,7 @@ async function ensureChannel(
   label: string,
 ): Promise<string> {
   const existing = await sender.listChannels(receiverPubkey, false);
-  const active = existing.find((c) => !c.state.stateName.toUpperCase().includes("SHUTTING"));
+  const active = existing.find((c) => isPaymentAsset(c.fundingUdtTypeScript) && !c.state.stateName.toUpperCase().includes("SHUTTING"));
   if (!active) {
     console.log(`[${label}] Opening public ${formatRusd(fundingAmount)} ${ACTIVE_FIBER_USD_SYMBOL} channel...`);
     const res = await sender.openUsdChannel(receiverPubkey, fundingAmount, true);
@@ -63,9 +67,10 @@ async function ensureChannel(
 }
 
 async function main(): Promise<void> {
-  const merchant = new FiberNodeClient(`http://127.0.0.1:${FIBER_NODES.merchant.rpcPort}`);
-  const hub = new FiberNodeClient(`http://127.0.0.1:${FIBER_NODES.hub.rpcPort}`);
-  const hkDesk = new FiberNodeClient(`http://127.0.0.1:${FIBER_NODES["hk-desk"].rpcPort}`);
+  dotenv.config({ path: fileURLToPath(new URL("../.env", import.meta.url)) });
+  const merchant = new FiberNodeClient(fiberRpcUrl("merchant", process.env));
+  const hub = new FiberNodeClient(fiberRpcUrl("hub", process.env));
+  const hkDesk = new FiberNodeClient(fiberRpcUrl("hk-desk", process.env));
 
   const [mInfo, hInfo, dInfo] = await Promise.all([
     merchant.getNodeInfo(),
@@ -78,8 +83,8 @@ async function main(): Promise<void> {
   console.log(`  hub      : ${hInfo.pubkey}`);
   console.log(`  hk-desk  : ${dInfo.pubkey}`);
 
-  await merchant.connectPeer(`/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}`, false);
-  await hub.connectPeer(`/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}`, false);
+  await merchant.connectPeer(process.env.FIBER_HUB_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}`, false);
+  await hub.connectPeer(process.env.FIBER_HK_DESK_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}`, false);
   await sleep(1_500);
   console.log("Peers connected: merchant <-> hub <-> hk-desk");
 
