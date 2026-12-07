@@ -7,18 +7,20 @@
  *   SECURITY INVARIANT: Never reveals Hold preimage until ChinaPayoutAdapter returns SETTLED with matching invoiceHash.
  */
 
+import { checkoutRouteIssue } from "@silkrail/shared";
 import crypto from "node:crypto";
 import { Router } from "express";
 import type { BankRail, KenyaRail, TradeOrder } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
 import { computeSupplierIdHash, generateCommercialInvoice } from "../services/ai-invoice.js";
 import { chinaPayoutAdapter } from "../services/china-payout.js";
-import { getPublicWallet } from "../services/ckb-env.js";
+import { checkReceiptSigner, getPublicWallet } from "../services/ckb-env.js";
 import { mintTripleEntryReceipt } from "../services/ckb-receipt.js";
 import { fiberOrchestrator } from "../services/fiber-orchestrator.js";
 import { buildSimulatedWebhookPayload, createKenyaQuote } from "../services/qadi.js";
 
 export const tradesRouter = Router();
+const settling = new Set<string>();
 
 tradesRouter.get("/", (_req, res) => {
   res.json({ trades: traceStore.getTrades() });
@@ -124,8 +126,33 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
     return;
   }
 
+  if (trade.stage === "CKB_RECEIPT_ANCHORED") {
+    res.json({ trade });
+    return;
+  }
+  const cluster = await fiberOrchestrator.getClusterStatus();
+  if (settling.has(trade.id) || trade.stage !== "QADI_QUOTED") {
+    res.status(409).json({ error: "This trade has already started settlement.", trade });
+    return;
+  }
+  const issue = checkoutRouteIssue(cluster.nodes, trade.fiberScaleSUsd);
+  if (issue) {
+    res.status(409).json({ error: issue, trade });
+    return;
+  }
+
+  settling.add(trade.id);
   try {
     const { holdOnly = false } = (req.body ?? {}) as { holdOnly?: boolean };
+
+    if (!holdOnly) {
+      try {
+        await checkReceiptSigner(trade.merchantLockHash);
+      } catch (err) {
+        res.status(503).json({ error: err instanceof Error ? err.message : "Receipt signer unavailable", trade });
+        return;
+      }
+    }
 
     // Step 4: Confirm KES -> Base USDC settled via Qadi webhook
     const webhook = buildSimulatedWebhookPayload(
@@ -236,6 +263,8 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
       error: err instanceof Error ? err.message : String(err),
       trade,
     });
+  } finally {
+    settling.delete(trade.id);
   }
 });
 
@@ -246,6 +275,14 @@ tradesRouter.post("/:id/cancel-hold", async (req, res) => {
   const trade = traceStore.getTrade(req.params.id);
   if (!trade || !trade.fiber) {
     res.status(404).json({ error: "Active Fiber Hold trade not found" });
+    return;
+  }
+  if (trade.stage === "CANCELLED_REFUNDED") {
+    res.json({ trade });
+    return;
+  }
+  if (settling.has(trade.id) || trade.stage !== "FIBER_HOLD_LOCKED") {
+    res.status(409).json({ error: "Only a held payment can be cancelled.", trade });
     return;
   }
   try {

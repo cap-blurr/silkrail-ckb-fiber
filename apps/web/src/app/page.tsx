@@ -49,27 +49,18 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   const refreshAll = useCallback(async () => {
-    try {
-      const [h, t, c, b, p, x] = await Promise.all([
-        api.health(),
-        api.listTrades(),
-        api.getCreditScore(),
-        api.listBonds(),
-        api.getPools(),
-        api.listXRayEvents(),
-      ]);
-      setHealth(h);
-      setTrades(t.trades);
-      setCredit(c.credit);
-      setLiveBonds(b.liveBonds);
-      setCoupons(b.coupons);
-      setPools(p);
-      setXrayEvents(x.events);
-    } catch {
-      // API may still be starting up
-    } finally {
-      setLoading(false);
-    }
+    await Promise.allSettled([
+      api.health().then(setHealth).catch(() => setHealth(null)),
+      api.listTrades().then(({ trades }) => setTrades(trades)),
+      api.getCreditScore().then(({ credit }) => setCredit(credit)),
+      api.listBonds().then(({ liveBonds, coupons }) => {
+        setLiveBonds(liveBonds);
+        setCoupons(coupons);
+      }),
+      api.getPools().then(setPools),
+      api.listXRayEvents().then(({ events }) => setXrayEvents(events)),
+    ]);
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -196,6 +187,7 @@ export default function HomePage() {
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
         {activeTab === "importer" && (
           <ImporterCheckoutTab
+            health={health}
             trades={trades}
             onRefresh={refreshAll}
             onOpenXRay={() => setXrayOpen(true)}

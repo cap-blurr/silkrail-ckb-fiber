@@ -37,7 +37,7 @@ export function getCkbClient(): ccc.ClientPublicTestnet {
 }
 
 export function loadPublicWallets(): PublicWalletInfo[] {
-  const walletsPath = path.join(WORKSPACE_ROOT, "fiber-nodes", "wallets.public.json");
+  const walletsPath = process.env.SILKRAIL_WALLETS_FILE || path.join(WORKSPACE_ROOT, "fiber-nodes", "wallets.public.json");
   if (!fs.existsSync(walletsPath)) {
     throw new Error(`Missing ${walletsPath}. Run "pnpm --dir scripts run wallets:generate" first.`);
   }
@@ -54,11 +54,15 @@ export function getNodeSigner(
   role: FiberNodeRole,
   client = getCkbClient(),
 ): ccc.SignerCkbPrivateKey {
-  const keyPath = path.join(WORKSPACE_ROOT, "fiber-nodes", role, "ckb", "key");
+  const keyPath = (role === "hub" && process.env.SILKRAIL_HUB_SIGNING_KEY_FILE) ||
+    path.join(WORKSPACE_ROOT, "fiber-nodes", role, "ckb", "key");
   if (!fs.existsSync(keyPath)) {
     throw new Error(`Missing private key for role "${role}" at ${keyPath}`);
   }
   const rawHex = fs.readFileSync(keyPath, "utf8").trim().replace(/^0x/i, "");
+  if (!/^[0-9a-f]{64}$/i.test(rawHex)) {
+    throw new Error("The API signer requires a server-side raw CKB key file for the configured wallet.");
+  }
   return new ccc.SignerCkbPrivateKey(client, `0x${rawHex}`);
 }
 
@@ -74,4 +78,19 @@ export function loadDeployedScripts(): DeployedScriptsManifest | null {
     return null;
   }
   return JSON.parse(fs.readFileSync(manifestPath, "utf8")) as DeployedScriptsManifest;
+}
+
+
+export async function checkReceiptSigner(merchantLockHash: Hex32): Promise<void> {
+  if (!loadDeployedScripts()) throw new Error("The receipt deployment manifest is missing.");
+  const signer = getNodeSigner("hub");
+  const signerLock = (await signer.getRecommendedAddressObj()).script.hash();
+  if (signerLock !== getPublicWallet("hub").lockHash) {
+    throw new Error("Receipt signing key does not match the configured hub wallet.");
+  }
+  const merchant = getPublicWallet("merchant");
+  const address = await ccc.Address.fromString(merchant.address, signer.client);
+  if (merchantLockHash !== merchant.lockHash || address.script.hash() !== merchantLockHash) {
+    throw new Error("This quote belongs to a different merchant wallet.");
+  }
 }

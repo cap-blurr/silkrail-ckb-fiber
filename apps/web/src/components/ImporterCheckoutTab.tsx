@@ -21,9 +21,11 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { BankRail, KenyaRail, TradeOrder } from "@silkrail/shared";
-import { api } from "../lib/api";
+import { checkoutRouteIssue } from "@silkrail/shared";
+import { api, type ClusterHealth } from "../lib/api";
 
 interface Props {
+  health: ClusterHealth | null;
   trades: TradeOrder[];
   onRefresh: () => Promise<void>;
   onOpenXRay: () => void;
@@ -87,7 +89,7 @@ ${trade.ckbReceipt ? `<p><strong>Onchain Triple-Entry Receipt Proof:</strong></p
   URL.revokeObjectURL(url);
 }
 
-export function ImporterCheckoutTab({ trades, onRefresh, onOpenXRay }: Props) {
+export function ImporterCheckoutTab({ health, trades, onRefresh, onOpenXRay }: Props) {
   const [importerName, setImporterName] = useState("Luthuli Tech Hub Ltd");
   const [supplierName, setSupplierName] = useState("Huaqiangbei Mobile HK Ltd");
   const [itemDescription, setItemDescription] = useState("iPhone 16 Pro Max 256GB (Factory Sealed)");
@@ -105,6 +107,10 @@ export function ImporterCheckoutTab({ trades, onRefresh, onOpenXRay }: Props) {
     activeTrade ||
     trades[0] ||
     null;
+
+  const routeIssue = health && displayedTrade
+    ? checkoutRouteIssue(health.cluster.nodes, displayedTrade.fiberScaleSUsd)
+    : "Waiting for payment route status.";
 
   async function handleCreateQuote(e: React.FormEvent) {
     e.preventDefault();
@@ -370,7 +376,7 @@ export function ImporterCheckoutTab({ trades, onRefresh, onOpenXRay }: Props) {
                   <>
                     <button
                       type="button"
-                      disabled={busy !== null}
+                      disabled={busy !== null || Boolean(routeIssue)}
                       onClick={() => handleSettle(displayedTrade.id, false)}
                       className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
                     >
@@ -379,13 +385,14 @@ export function ImporterCheckoutTab({ trades, onRefresh, onOpenXRay }: Props) {
                     </button>
                     <button
                       type="button"
-                      disabled={busy !== null}
+                      disabled={busy !== null || Boolean(routeIssue)}
                       onClick={() => handleSettle(displayedTrade.id, true)}
                       className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
                     >
                       {busy === "hold" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       Lock Escrow Only (Test Refund)
                     </button>
+                    {routeIssue && <p role="status" className="w-full text-sm text-amber-800">{routeIssue}</p>}
                   </>
                 )}
 

@@ -8,6 +8,7 @@
  */
 
 import type {
+  RouteNode,
   BankRail,
   BasketAllocationResult,
   CreditScoreBreakdown,
@@ -42,13 +43,13 @@ export interface ClusterHealth {
   deployedScriptsActive: boolean;
   cluster: {
     symbol: string;
-    nodes: Array<{
+    nodes: Array<RouteNode & {
       role: string;
       online: boolean;
       endpoint: string;
       version?: string;
       pubkey?: string;
-      channels: Array<{
+      channels: Array<RouteNode["channels"][number] & {
         channelId: string;
         state: string;
         localBalance: string;

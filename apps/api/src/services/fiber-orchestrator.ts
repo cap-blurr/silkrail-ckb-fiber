@@ -14,6 +14,7 @@ import {
   ACTIVE_FIBER_USD_SCRIPT,
   ACTIVE_FIBER_USD_SYMBOL,
   fiberRpcUrl,
+  isPaymentAsset,
   FIBER_TESTNET_CURRENCY,
   formatRusd,
   parseRusd,
@@ -29,6 +30,11 @@ interface RpcChannel {
   state: { stateName: string };
   localBalance: string;
   remoteBalance: string;
+  offeredTlcBalance: string;
+  tlcFeeProportionalMillionths: string;
+  fundingUdtTypeScript?: { codeHash: string; hashType: string; args: string };
+  isOneWay: boolean;
+  isAcceptor: boolean;
   enabled: boolean;
 }
 
@@ -151,7 +157,13 @@ export class FiberOrchestrator {
               state: c.state.stateName,
               localBalance: formatRusd(BigInt(c.localBalance)),
               remoteBalance: formatRusd(BigInt(c.remoteBalance)),
-              symbol: ACTIVE_FIBER_USD_SYMBOL,
+              peer: c.pubkey,
+              outgoing: c.enabled && c.state.stateName.replace(/_/g, "").toLowerCase() === "channelready" &&
+                !(c.isOneWay && c.isAcceptor),
+              availableRaw: (BigInt(c.localBalance) - BigInt(c.offeredTlcBalance)).toString(),
+              feeMillionths: c.tlcFeeProportionalMillionths,
+              symbol: isPaymentAsset(c.fundingUdtTypeScript) ? ACTIVE_FIBER_USD_SYMBOL
+                : c.fundingUdtTypeScript ? "UDT" : "CKB",
             })),
           };
         } catch (err) {
