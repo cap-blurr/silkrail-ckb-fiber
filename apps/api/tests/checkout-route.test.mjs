@@ -64,3 +64,18 @@ test("an unfunded webhook leaves the quote available and creates no invoice", as
   assert.equal(save.mock.callCount(), 0);
   assert.equal(create.mock.callCount(), 0);
 });
+
+test("a refund waits for terminal payer failure after desk cancellation", async (t) => {
+  const { FiberOrchestrator } = await import("../src/services/fiber-orchestrator.ts");
+  const { traceStore } = await import("../src/store/trace-log.ts");
+  const service = new FiberOrchestrator();
+  let cancelled = false;
+  service.hkDesk.getInvoice = async () => ({ status: cancelled ? "Cancelled" : "Received" });
+  service.hkDesk.cancelInvoice = async () => { cancelled = true; };
+  let polls = 0;
+  service.merchant.getPayment = async () => ({ status: ++polls > 1 ? "Failed" : "Inflight" });
+  const emit = t.mock.method(traceStore, "emitXRay", () => {});
+  await service.cancelHoldInvoice("0x01", "0x02");
+  assert.equal(polls, 2);
+  assert.equal(emit.mock.calls[0].arguments[0].type, "FIBER_HOLD_CANCELLED");
+});

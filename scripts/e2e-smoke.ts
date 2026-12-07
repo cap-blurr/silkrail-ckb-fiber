@@ -7,6 +7,9 @@
  *   SECURITY INVARIANT: Asserts every stage transitions cleanly and prints real Testnet Explorer txHashes & Fiber paymentHashes.
  */
 
+import assert from "node:assert/strict";
+import { ACTIVE_FIBER_USD_SYMBOL, type RouteNode, type TradeOrder } from "@silkrail/shared";
+
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4000").replace(/\/+$/, "");
 
 async function apiJson<T>(method: string, route: string, body?: unknown): Promise<T> {
@@ -20,6 +23,38 @@ async function apiJson<T>(method: string, route: string, body?: unknown): Promis
     throw new Error(`${method} ${route} failed (${res.status}): ${data.error ?? JSON.stringify(data)}`);
   }
   return data;
+}
+
+async function merchantLiquidity() {
+  const { cluster } = await apiJson<{ cluster: { nodes: RouteNode[] } }>("GET", "/api/health");
+  const merchant = cluster.nodes.find(n => n.role === "merchant");
+  const hub = cluster.nodes.find(n => n.role === "hub");
+  assert.ok(merchant?.online && hub?.online && hub.pubkey, "Merchant and hub must be online");
+  const channels = merchant.channels.filter(c => c.peer === hub.pubkey && c.symbol === ACTIVE_FIBER_USD_SYMBOL);
+  assert.ok(channels.length, "Fund the merchant-to-hub payment channel first");
+  return channels.reduce((balance, c) => balance + BigInt(c.availableRaw), 0n);
+}
+
+async function checkRefund() {
+  const before = await merchantLiquidity();
+  const { trade } = await apiJson<{ trade: TradeOrder }>("POST", "/api/trades", { usdAmount: 1000 });
+  const url = `/api/trades/${trade.id}`;
+  const { trade: held } = await apiJson<{ trade: TradeOrder }>("POST", url + "/qadi-webhook", { holdOnly: true });
+  try {
+    assert.equal(held.stage, "FIBER_HOLD_LOCKED");
+    assert.ok(await merchantLiquidity() < before, "Hold should reduce spendable merchant liquidity");
+  } finally {
+    const { trade: cancelled } = await apiJson<{ trade: TradeOrder }>("POST", url + "/cancel-hold", {});
+    assert.equal(cancelled.stage, "CANCELLED_REFUNDED");
+  }
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (await merchantLiquidity() === before) {
+      console.log(`Refund verified for ${trade.id}. Merchant channel liquidity restored.`);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error("The payer balance did not return to its pre-hold value.");
 }
 
 async function main(): Promise<void> {
@@ -151,7 +186,7 @@ async function main(): Promise<void> {
   console.log(`\n=== E2E PASSED! Captured ${events.length} Live Protocol X-Ray Events ===`);
 }
 
-main().catch((err) => {
+(process.argv.includes("--refund-only") ? checkRefund() : main()).catch((err) => {
   console.error("E2E smoke test failed:", err);
   process.exit(1);
 });

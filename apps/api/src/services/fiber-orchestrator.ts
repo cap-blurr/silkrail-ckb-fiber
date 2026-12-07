@@ -318,7 +318,21 @@ export class FiberOrchestrator {
   }
 
   async cancelHoldInvoice(paymentHash: Hex32, invoiceHash: Hex32): Promise<void> {
-    await this.hkDesk.cancelInvoice(paymentHash);
+    const invoice = await this.hkDesk.getInvoice(paymentHash);
+    if (invoice.status !== "Cancelled") await this.hkDesk.cancelInvoice(paymentHash);
+    let confirmed = false;
+    for (let i = 0; i < 40; i++) {
+      const [invoiceState, payment] = await Promise.all([
+        this.hkDesk.getInvoice(paymentHash), this.merchant.getPayment(paymentHash),
+      ]);
+      if (payment.status === "Success") throw new Error("This payment already settled.");
+      if (invoiceState.status === "Cancelled" && payment.status === "Failed") {
+        confirmed = true;
+        break;
+      }
+      await sleep(300);
+    }
+    if (!confirmed) throw new Error("Refund confirmation is pending. Check again shortly.");
     this.preimageVault.delete(paymentHash);
     traceStore.emitXRay({
       type: "FIBER_HOLD_CANCELLED",
