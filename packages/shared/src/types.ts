@@ -37,7 +37,7 @@ export interface CommercialInvoice {
   beneficiarySwift: string;
   items: InvoiceLineItem[];
   totalUsdCents: number;
-  generatorMode: "OPENAI_LLM" | "DETERMINISTIC_FALLBACK";
+  generatorMode: "GLM_VISION" | "GLM_TEXT" | "DETERMINISTIC_FALLBACK";
   canonicalJson: string;
   invoiceHash: Hex32;
 }

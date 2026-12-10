@@ -52,6 +52,7 @@ tradesRouter.post("/", async (req, res) => {
       bankRail?: BankRail;
       beneficiaryAccount?: string;
       beneficiarySwift?: string;
+      attachments?: Array<{ kind: "image" | "pdf"; mimeType: string; dataBase64: string }>;
     };
 
     const importerName = body.importerName?.trim() || "Luthuli Tech Hub Ltd";
@@ -76,6 +77,7 @@ tradesRouter.post("/", async (req, res) => {
       itemDescription,
       quantity,
       usdCents,
+      attachments: Array.isArray(body.attachments) ? body.attachments : undefined,
     });
 
     const quote = await createKenyaQuote(usdCents, kenyaRail);

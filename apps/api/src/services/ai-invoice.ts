@@ -2,7 +2,7 @@
  * ARCHITECTURE:
  *   ROLE: Generates HS-coded Commercial Invoices (LLM or deterministic fallback) and computes CKB blake2b-256 hashes.
  *   CALLED BY: apps/api/src/routes/trades.ts (Step 2 of trade pipeline).
- *   CALLS: @ckb-ccc/shell (ccc.hashCkb), optional OpenAI Chat Completions API, traceStore.
+ *   CALLS: @ckb-ccc/shell (ccc.hashCkb), optional GLM / Z.ai multimodal Chat Completions API, traceStore.
  *   ASSETS & STATE: Produces canonical invoice JSON, invoiceHash (32B), and supplierIdHash (32B) anchored on CKB L1.
  *   SECURITY INVARIANT: Canonical key-sorted JSON ensures deterministic blake2b-256 invoiceHash across off-chain & on-chain proofs.
  */
@@ -17,6 +17,16 @@ import type {
 } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
 
+/**
+ * A messy supplier invoice the importer snaps or forwards: a photo of a
+ * Huaqiangbei receipt, a scanned PDF proforma, etc. GLM reads it directly.
+ */
+export interface InvoiceAttachment {
+  kind: "image" | "pdf";
+  mimeType: string; // e.g. "image/jpeg", "image/png", "application/pdf"
+  dataBase64: string; // raw base64, no data: prefix
+}
+
 export interface InvoiceInput {
   importerName: string;
   importerKraPin?: string;
@@ -28,6 +38,83 @@ export interface InvoiceInput {
   itemDescription: string;
   quantity: number;
   usdCents: number;
+  /** Optional invoice images / PDFs for GLM multimodal classification. */
+  attachments?: InvoiceAttachment[];
+}
+
+type GlmContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+/** GLM (Z.ai / Zhipu) multimodal HS-code classifier. OpenAI-compatible wire format. */
+async function classifyWithGlm(
+  promptText: string,
+  attachments: InvoiceAttachment[],
+): Promise<{ hsCode?: string; detectedItem?: string } | null> {
+  const apiKey = process.env.GLM_API_KEY || process.env.ZAI_API_KEY;
+  if (!apiKey || apiKey.includes("replace") || apiKey.includes("optional_")) {
+    return null;
+  }
+
+  const baseUrl = process.env.GLM_BASE_URL || "https://api.z.ai/api/paas/v4/chat/completions";
+  const hasAttachments = attachments.length > 0;
+  // GLM-5.3-Flash handles both text and multimodal (image/PDF) invoice intake.
+  // Override via env only if you need a different tier.
+  const model = hasAttachments
+    ? process.env.GLM_VISION_MODEL || "GLM-5.3-Flash"
+    : process.env.GLM_MODEL || "GLM-5.3-Flash";
+
+  const userContent: string | GlmContentPart[] = hasAttachments
+    ? [
+        { type: "text", text: promptText },
+        ...attachments.map(
+          (a): GlmContentPart => ({
+            type: "image_url",
+            image_url: { url: `data:${a.mimeType};base64,${a.dataBase64}` },
+          }),
+        ),
+      ]
+    : promptText;
+
+  const resp = await fetch(baseUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      messages: [
+        {
+          role: "system",
+          content:
+            'You classify electronics imports from Shenzhen/Hong Kong into East Africa for customs. ' +
+            'Read any attached invoice image or PDF (Chinese or English). ' +
+            'Return STRICT JSON only: {"hsCode":"XXXX.XX.XX","detectedItem":"short item name"}. ' +
+            "No prose, no markdown fences.",
+        },
+        { role: "user", content: userContent },
+      ],
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  if (!resp.ok) {
+    return null;
+  }
+
+  const json = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const raw = json.choices?.[0]?.message?.content ?? "";
+  // GLM occasionally wraps JSON in ```json fences; strip them before parsing.
+  const cleaned = raw.replace(/```json\s*|\s*```/g, "").trim();
+  try {
+    return JSON.parse(cleaned) as { hsCode?: string; detectedItem?: string };
+  } catch {
+    return null;
+  }
 }
 
 function inferHsCode(description: string): string {
@@ -92,48 +179,28 @@ export async function generateCommercialInvoice(input: InvoiceInput): Promise<Co
         : "CITIHKHXXXX");
 
   let hsCode = inferHsCode(input.itemDescription);
-  let generatorMode: "OPENAI_LLM" | "DETERMINISTIC_FALLBACK" = "DETERMINISTIC_FALLBACK";
+  let generatorMode: "GLM_VISION" | "GLM_TEXT" | "DETERMINISTIC_FALLBACK" =
+    "DETERMINISTIC_FALLBACK";
+  let glmDetectedItem: string | undefined;
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (apiKey && apiKey.startsWith("sk-") && !apiKey.includes("optional_")) {
-    try {
-      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          temperature: 0,
-          response_format: { type: "json_object" },
-          messages: [
-            {
-              role: "system",
-              content:
-                "Return strict JSON {\"hsCode\":\"XXXX.XX.XX\"} for East Africa to Shenzhen/Hong Kong electronics customs compliance.",
-            },
-            {
-              role: "user",
-              content: `Item: ${input.itemDescription}, Qty: ${quantity}, Total USD: ${(input.usdCents / 100).toFixed(2)}`,
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const parsed = JSON.parse(json.choices?.[0]?.message?.content ?? "{}") as {
-          hsCode?: string;
-        };
-        if (parsed.hsCode && /^\d{4}\.\d{2}\.\d{2}$/.test(parsed.hsCode)) {
-          hsCode = parsed.hsCode;
-          generatorMode = "OPENAI_LLM";
-        }
-      }
-    } catch {
-      // Fall back cleanly to deterministic HS extractor
+  const attachments = input.attachments ?? [];
+  const promptText = `Item: ${input.itemDescription}, Qty: ${quantity}, Total USD: ${(
+    input.usdCents / 100
+  ).toFixed(2)}.${
+    attachments.length
+      ? " Classify using the attached supplier invoice image/PDF."
+      : ""
+  }`;
+
+  try {
+    const glm = await classifyWithGlm(promptText, attachments);
+    if (glm?.hsCode && /^\d{4}\.\d{2}\.\d{2}$/.test(glm.hsCode)) {
+      hsCode = glm.hsCode;
+      generatorMode = attachments.length ? "GLM_VISION" : "GLM_TEXT";
+      glmDetectedItem = glm.detectedItem?.trim() || undefined;
     }
+  } catch {
+    // Fall back cleanly to the deterministic HS extractor.
   }
 
   const imeiManifestHash = computeCkbBlake2b(`${invoiceNumber}:${input.itemDescription}:${quantity}`);
@@ -172,16 +239,21 @@ export async function generateCommercialInvoice(input: InvoiceInput): Promise<Co
     invoiceHash,
   };
 
+  const usedGlm = generatorMode === "GLM_VISION" || generatorMode === "GLM_TEXT";
   traceStore.emitXRay({
     type: "AI_INVOICE_HASHED",
-    badge: generatorMode === "OPENAI_LLM" ? "LIVE_TESTNET" : "SANDBOX_SIMULATED",
+    badge: usedGlm ? "LIVE_TESTNET" : "SANDBOX_SIMULATED",
     title: `Commercial Invoice ${invoiceNumber} Hashed (HS ${hsCode})`,
-    summary: `blake2b-256 invoiceHash computed via ${generatorMode} for ${quantity}x ${input.itemDescription} ($${(input.usdCents / 100).toFixed(2)})`,
+    summary: `blake2b-256 invoiceHash computed via ${generatorMode}${
+      generatorMode === "GLM_VISION" ? ` (read ${attachments.length} attachment(s))` : ""
+    } for ${quantity}x ${input.itemDescription} ($${(input.usdCents / 100).toFixed(2)})`,
     invoiceHash,
     payload: {
       invoiceNumber,
       hsCode,
       generatorMode,
+      attachmentCount: attachments.length,
+      glmDetectedItem,
       beneficiaryBankRail: input.bankRail,
       beneficiarySwift,
       invoiceHash,
