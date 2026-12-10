@@ -14,6 +14,10 @@
     "test": "pnpm -r test",
     "contracts:build": "wsl -d Ubuntu -- bash -lc \"make -C contracts build\"",
     "contracts:test": "wsl -d Ubuntu -- bash -lc \"make -C contracts test\"",
+    "fiber:up": "docker compose up -d",
+    "fiber:down": "docker compose down",
+    "fiber:logs": "docker compose logs -f fiber",
+    "fiber:channels": "pnpm --dir scripts run fiber:setup",
     "smoke": "pnpm --dir scripts run smoke"
   }
 }

@@ -1,0 +1,38 @@
+# SilkRail — machine-independent Fiber cluster.
+#
+# The ONLY non-portable part of the stack was the Fiber node: a committed
+# single-arch binary plus a Windows/WSL PowerShell launcher. This Compose file
+# removes both: `docker compose up` builds the correct-arch fnn v0.10.1 and runs
+# the proven 3-node localhost topology inside one container, on any OS/CPU.
+#
+# The API and web apps are plain Node/Next.js (already cross-platform) and run
+# on the host with `pnpm dev`; they reach the cluster on 127.0.0.1:8227/29/31
+# exactly as before. Set FIBER_*_RPC in the API's .env if you containerize it.
+#
+# Secrets (per machine, never committed): the three funded wallet keys at
+# fiber-nodes/<role>/ckb/key and FIBER_SECRET_KEY_PASSWORD. See docs/DOCKER_SETUP.md.
+
+services:
+  fiber:
+    build:
+      context: .
+      dockerfile: docker/fiber.Dockerfile
+    image: silkrail/fiber:0.10.1
+    container_name: silkrail-fiber
+    environment:
+      - FIBER_SECRET_KEY_PASSWORD=${FIBER_SECRET_KEY_PASSWORD:-silkrail-dev-testnet}
+    volumes:
+      - ./fiber-nodes:/nodes:ro          # configs (+ ckb/key when present)
+      - fiber-data:/data                 # persistent node + channel state
+    ports:
+      # Bound to loopback only: RPC is reachable from the host, not the LAN.
+      - "127.0.0.1:8227:8227"            # merchant
+      - "127.0.0.1:8229:8229"            # hub
+      - "127.0.0.1:8231:8231"            # hk-desk
+    # 'no' keeps a missing-key preflight exit from crash-looping; once keys are
+    # in place the cluster stays up for the session. Switch to unless-stopped
+    # for a long-running deployment.
+    restart: "no"
+
+volumes:
+  fiber-data:
