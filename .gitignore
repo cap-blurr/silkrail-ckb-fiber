@@ -22,6 +22,9 @@ out/
 contracts/target/
 contracts/build/
 
+# Scratch / local-only notes (never committed)
+tmp/
+
 # OS / Editor
 .DS_Store
 Thumbs.db
