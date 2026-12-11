@@ -1,9 +1,9 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Slide-over Live Protocol X-Ray Drawer streaming real-time SSE Fiber Hold, Qadi, China Payout, and CKB Cell proofs.
+ *   ROLE: Slide-over Live Protocol X-Ray Drawer streaming real-time SSE Loop 1-4 proofs (EVM Relayer, Fiber bidirectional channels, Airwallex/HK-CN payouts, Waterfall, and CKB L1 Type ID cells).
  *   CALLED BY: apps/web/src/app/page.tsx.
  *   CALLS: apps/api GET /api/xray/stream (EventSource) and ClusterHealth telemetry.
- *   ASSETS & STATE: Displays raw JSON proofs, txHashes, Fiber paymentHashes, live channel balances, and LIVE vs SIMULATED badges.
+ *   ASSETS & STATE: Displays raw JSON proofs, txHashes, Fiber paymentHashes, bidirectional local/remote channel balances, and LIVE vs SIMULATED badges.
  *   SECURITY INVARIANT: Read-only audit viewer; transparently tags every event as LIVE TESTNET, SANDBOX SIMULATED, or SANDBOX FALLBACK.
  */
 
@@ -46,7 +46,8 @@ export function ProtocolXRayDrawer({ open, onClose, events, health }: Props) {
             <div>
               <h2 className="text-base font-semibold text-slate-900">Live Protocol X-Ray</h2>
               <p className="text-xs text-slate-500">
-                Real-time SSE audit trail · Fiber v0.10.1 Hold Invoices &amp; CKB Testnet Cells
+                Real-time SSE audit trail · {health?.aiModel ?? "glm-5.3-flash"} ·{" "}
+                {health?.adapters?.airwallexLive ? "Airwallex Live" : "HK/CN Simulator"} · Fiber v0.10.1 &amp; CKB Testnet
               </p>
             </div>
           </div>
@@ -59,12 +60,12 @@ export function ProtocolXRayDrawer({ open, onClose, events, health }: Props) {
           </button>
         </div>
 
-        {/* Live 3-Node Fiber Cluster Status */}
+        {/* Live 3-Node Bidirectional Fiber Cluster Status */}
         <div className="border-b border-slate-200 bg-[#faf9f6] px-5 py-3">
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
             <span className="inline-flex items-center gap-1.5">
               <Radio className="h-3.5 w-3.5 text-emerald-600" />
-              3-Node Fiber Cluster ({health?.cluster.symbol ?? "sUSD"})
+              3-Node Bidirectional Fiber Cluster ({health?.cluster.symbol ?? "sUSD"})
             </span>
             <span className="text-[11px] font-normal text-slate-500">
               {health?.deployedScriptsActive ? "Type ID Contracts Active" : "145B/68B Live Cell Mode"}
@@ -80,11 +81,16 @@ export function ProtocolXRayDrawer({ open, onClose, events, health }: Props) {
                   />
                 </div>
                 <div className="font-mono-code mt-1 text-[10px] text-slate-500">
-                  {n.channels[0]
-                    ? `Local: ${n.channels[0].localBalance} ${n.channels[0].symbol}`
-                    : n.online
-                      ? "Online"
-                      : "Offline"}
+                  {n.channels.length > 0 ? (
+                    <>
+                      <div>Out: {n.totalLocalBalance ?? n.channels[0].localBalance} {health?.cluster.symbol ?? "sUSD"}</div>
+                      <div>In: {n.totalRemoteBalance ?? n.channels[0].remoteBalance} ({n.channels.length}ch)</div>
+                    </>
+                  ) : n.online ? (
+                    "Online (0ch)"
+                  ) : (
+                    "Offline"
+                  )}
                 </div>
               </div>
             ))}
@@ -95,7 +101,7 @@ export function ProtocolXRayDrawer({ open, onClose, events, health }: Props) {
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           {events.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400">
-              Waiting for live protocol events... Initiate a trade, issue a bond, or stream a sale repayment.
+              Waiting for live protocol events... Run a POS checkout, supplier trade, bond issue, or basket allocation.
             </div>
           ) : (
             events.map((ev) => (

@@ -31,8 +31,19 @@ export interface PublicWalletInfo {
   p2pPort: number;
 }
 
+export const CKB_PRIORITY_FEE_RATE = 2000n;
+export const CKB_TX_WAIT_TIMEOUT_MS = 180_000;
+
+export async function waitTxConfirmed(
+  client: ccc.ClientPublicTestnet,
+  txHash: Hex32,
+  timeoutMs = CKB_TX_WAIT_TIMEOUT_MS,
+): Promise<void> {
+  await client.waitTransaction(txHash, 1, timeoutMs);
+}
+
 export function getCkbClient(): ccc.ClientPublicTestnet {
-  const url = process.env.CKB_RPC_URL || CKB_TESTNET_RPC;
+  const url = (process.env.CKB_RPC_URL || "").trim() || CKB_TESTNET_RPC;
   return new ccc.ClientPublicTestnet({ url });
 }
 

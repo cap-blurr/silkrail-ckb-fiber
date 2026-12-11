@@ -3,8 +3,8 @@
  *   ROLE: In-memory + JSON-persisted protocol state store and SSE event bus for Live Protocol X-Ray.
  *   CALLED BY: All apps/api/src/services/* and apps/api/src/routes/*.
  *   CALLS: node:fs, node:crypto, @silkrail/shared types.
- *   ASSETS & STATE: Persists trades, merchant bonds, basket allocations, micro-coupons, and X-Ray events in apps/api/data/state.json.
- *   SECURITY INVARIANT: Never persists private keys or API secrets; sanitizes SSE streams with explicit LIVE/SIMULATED badges.
+ *   ASSETS & STATE: Persists trades, merchant POS checkouts, bonds, single-bond fundings, basket allocations, coupons, EVM replay ledger, Protocol Treasury, and X-Ray events in apps/api/data/state.json.
+ *   SECURITY INVARIANT: Never persists private keys, plaintext customer phones, or API secrets; sanitizes SSE streams with explicit LIVE/SIMULATED badges.
  */
 
 import crypto from "node:crypto";
@@ -14,14 +14,17 @@ import { fileURLToPath } from "node:url";
 import type { Response } from "express";
 import type {
   BasketAllocationResult,
+  FiberNodeRole,
+  Hex32,
   MerchantBondRecord,
+  MerchantCheckoutEvent,
   MicroCouponStreamEvent,
+  ProtocolTreasuryLedger,
+  SingleBondFundingResult,
   TradeOrder,
+  VerificationBadge,
   XRayEvent,
   XRayEventType,
-  VerificationBadge,
-  Hex32,
-  FiberNodeRole,
 } from "@silkrail/shared";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -30,19 +33,37 @@ const STATE_FILE = path.join(DATA_DIR, "state.json");
 
 export interface PersistedState {
   trades: TradeOrder[];
+  checkouts: MerchantCheckoutEvent[];
   liveBonds: MerchantBondRecord[];
+  singleBondFundings: SingleBondFundingResult[];
   allocations: BasketAllocationResult[];
   coupons: MicroCouponStreamEvent[];
+  processedEvmTxHashes: string[];
+  treasury: ProtocolTreasuryLedger;
   xrayEvents: XRayEvent[];
 }
 
-const DEFAULT_STATE: PersistedState = {
-  trades: [],
-  liveBonds: [],
-  allocations: [],
-  coupons: [],
-  xrayEvents: [],
-};
+function defaultTreasury(): ProtocolTreasuryLedger {
+  return {
+    fxSettlementMarginUsdCents: 0,
+    bondOriginationFeesUsdCents: 0,
+    couponInterestShareUsdCents: 0,
+    poolManagementFeesUsdCents: 0,
+    totalProtocolRevenueUsdCents: 0,
+    totalInvestorPrincipalDistributedUsdCents: 0,
+    totalInvestorInterestDistributedUsdCents: 0,
+    totalMerchantNetDeliveredUsdCents: 0,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function safeJsonStringify(value: unknown, space?: number): string {
+  return JSON.stringify(
+    value,
+    (_k, v) => (typeof v === "bigint" ? v.toString() : v),
+    space,
+  );
+}
 
 class TraceLogStore {
   private state: PersistedState;
@@ -56,11 +77,21 @@ class TraceLogStore {
     try {
       if (fs.existsSync(STATE_FILE)) {
         const raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) as Partial<PersistedState>;
+        const t = raw.treasury;
         return {
           trades: raw.trades ?? [],
+          checkouts: raw.checkouts ?? [],
           liveBonds: raw.liveBonds ?? [],
+          singleBondFundings: raw.singleBondFundings ?? [],
           allocations: raw.allocations ?? [],
           coupons: raw.coupons ?? [],
+          processedEvmTxHashes: raw.processedEvmTxHashes ?? [],
+          treasury: t
+            ? {
+                ...defaultTreasury(),
+                ...t,
+              }
+            : defaultTreasury(),
           xrayEvents: raw.xrayEvents ?? [],
         };
       }
@@ -69,16 +100,20 @@ class TraceLogStore {
     }
     return {
       trades: [],
+      checkouts: [],
       liveBonds: [],
+      singleBondFundings: [],
       allocations: [],
       coupons: [],
+      processedEvmTxHashes: [],
+      treasury: defaultTreasury(),
       xrayEvents: [],
     };
   }
 
   private save(): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, `${JSON.stringify(this.state, null, 2)}\n`, "utf8");
+    fs.writeFileSync(STATE_FILE, `${safeJsonStringify(this.state, 2)}\n`, "utf8");
   }
 
   getTrades(): TradeOrder[] {
@@ -100,12 +135,46 @@ class TraceLogStore {
     return trade;
   }
 
+  getCheckouts(): MerchantCheckoutEvent[] {
+    return this.state.checkouts;
+  }
+
+  addCheckout(checkout: MerchantCheckoutEvent): MerchantCheckoutEvent {
+    this.state.checkouts.unshift(checkout);
+    if (this.state.checkouts.length > 200) {
+      this.state.checkouts = this.state.checkouts.slice(0, 200);
+    }
+    this.save();
+    return checkout;
+  }
+
+  hasProcessedEvmTx(txHash: string): boolean {
+    return this.state.processedEvmTxHashes.includes(txHash.toLowerCase());
+  }
+
+  markEvmTxProcessed(txHash: string): void {
+    const normalized = txHash.toLowerCase();
+    if (!this.state.processedEvmTxHashes.includes(normalized)) {
+      this.state.processedEvmTxHashes.unshift(normalized);
+      if (this.state.processedEvmTxHashes.length > 500) {
+        this.state.processedEvmTxHashes = this.state.processedEvmTxHashes.slice(0, 500);
+      }
+      this.save();
+    }
+  }
+
   getLiveBonds(): MerchantBondRecord[] {
     return this.state.liveBonds;
   }
 
   getLiveBond(id: string): MerchantBondRecord | undefined {
     return this.state.liveBonds.find((b) => b.id === id);
+  }
+
+  getActiveLiveBond(): MerchantBondRecord | undefined {
+    return this.state.liveBonds.find(
+      (b) => b.status === 1 && b.repaidUsdCents < b.principalUsdCents,
+    );
   }
 
   upsertLiveBond(bond: MerchantBondRecord): MerchantBondRecord {
@@ -117,6 +186,16 @@ class TraceLogStore {
     }
     this.save();
     return bond;
+  }
+
+  getSingleBondFundings(): SingleBondFundingResult[] {
+    return this.state.singleBondFundings;
+  }
+
+  addSingleBondFunding(funding: SingleBondFundingResult): SingleBondFundingResult {
+    this.state.singleBondFundings.unshift(funding);
+    this.save();
+    return funding;
   }
 
   getAllocations(): BasketAllocationResult[] {
@@ -137,6 +216,37 @@ class TraceLogStore {
     this.state.coupons.unshift(coupon);
     this.save();
     return coupon;
+  }
+
+  getTreasury(): ProtocolTreasuryLedger {
+    return this.state.treasury;
+  }
+
+  recordTreasuryDelta(delta: {
+    fxSettlementMarginUsdCents?: number;
+    bondOriginationFeesUsdCents?: number;
+    couponInterestShareUsdCents?: number;
+    poolManagementFeesUsdCents?: number;
+    investorPrincipalUsdCents?: number;
+    investorInterestUsdCents?: number;
+    merchantNetUsdCents?: number;
+  }): ProtocolTreasuryLedger {
+    const t = this.state.treasury;
+    t.fxSettlementMarginUsdCents += delta.fxSettlementMarginUsdCents ?? 0;
+    t.bondOriginationFeesUsdCents += delta.bondOriginationFeesUsdCents ?? 0;
+    t.couponInterestShareUsdCents += delta.couponInterestShareUsdCents ?? 0;
+    t.poolManagementFeesUsdCents += delta.poolManagementFeesUsdCents ?? 0;
+    t.totalProtocolRevenueUsdCents =
+      t.fxSettlementMarginUsdCents +
+      t.bondOriginationFeesUsdCents +
+      t.couponInterestShareUsdCents +
+      t.poolManagementFeesUsdCents;
+    t.totalInvestorPrincipalDistributedUsdCents += delta.investorPrincipalUsdCents ?? 0;
+    t.totalInvestorInterestDistributedUsdCents += delta.investorInterestUsdCents ?? 0;
+    t.totalMerchantNetDeliveredUsdCents += delta.merchantNetUsdCents ?? 0;
+    t.updatedAt = new Date().toISOString();
+    this.save();
+    return t;
   }
 
   getXRayEvents(limit = 100): XRayEvent[] {
@@ -166,7 +276,7 @@ class TraceLogStore {
     }
     this.save();
 
-    const frame = `event: xray\ndata: ${JSON.stringify(event)}\n\n`;
+    const frame = `event: xray\ndata: ${safeJsonStringify(event)}\n\n`;
     for (const res of this.sseClients) {
       try {
         res.write(frame);

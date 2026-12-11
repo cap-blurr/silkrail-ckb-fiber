@@ -1,9 +1,9 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Express router serving the 25+ Merchant Bond Pool Marketplace and Atomic Multi-Merchant Basket Allocator.
+ *   ROLE: Express router serving the 30+ Merchant Bond Pool Marketplace, Protocol Revenue Treasury, and Atomic Multi-Merchant Basket Allocator.
  *   CALLED BY: apps/api/src/index.ts (mounted at /api/pools) and apps/web InvestorPoolMarketTab.
  *   CALLS: pool-allocator.ts (getCuratedPoolsSummary, allocateDiversifiedBasket), traceStore.
- *   ASSETS & STATE: Returns Senior/Balanced/Junior tranches, <=5% concentration metrics, and mints atomic BondShare xUDT baskets.
+ *   ASSETS & STATE: Returns Senior/Balanced/Junior tranches, <=5% concentration metrics, Protocol Treasury revenue, and mints distinct atomic Pool BondShare xUDT baskets.
  *   SECURITY INVARIANT: Validates tranche enum & positive USD allocation; zero shared-pool mutable CKB cell contention.
  */
 
@@ -18,8 +18,14 @@ poolsRouter.get("/", (_req, res) => {
   res.json({
     ...getCuratedPoolsSummary(),
     allocations: traceStore.getAllocations(),
+    singleBondFundings: traceStore.getSingleBondFundings(),
     coupons: traceStore.getCoupons(),
+    treasury: traceStore.getTreasury(),
   });
+});
+
+poolsRouter.get("/treasury", (_req, res) => {
+  res.json({ treasury: traceStore.getTreasury() });
 });
 
 poolsRouter.post("/allocate", async (req, res) => {
@@ -42,7 +48,7 @@ poolsRouter.post("/allocate", async (req, res) => {
       amountUsdCents,
       tranche,
     });
-    res.status(201).json({ allocation });
+    res.status(201).json({ allocation, treasury: traceStore.getTreasury() });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }

@@ -1,45 +1,56 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Tab 3 (Investor Bond & 25-Business Pool Marketplace) — Senior/Balanced/Junior tranches, <=5% cap, HHI gauge, and atomic allocation.
+ *   ROLE: Tab 3 (Loop 3 Investor Bond Marketplace, 30-Importer Tranche-Filtered Pools & Realtime Yield/Protocol Revenue Waterfall).
  *   CALLED BY: apps/web/src/app/page.tsx.
- *   CALLS: apps/web/src/lib/api.ts (allocateBasket), @ckb-ccc/connector-react (ccc.useSigner).
- *   ASSETS & STATE: Displays 25+ Kenyan importer bonds (live + transparently badged seeded cohorts) and executes 1-tx atomic CKB BondShare baskets.
- *   SECURITY INVARIANT: Zero shared global pool cell contention; enforces <=5% single-merchant concentration cap.
+ *   CALLS: apps/web/src/lib/api.ts (allocateBasket, fundBond), @ckb-ccc/connector-react (ccc.useSigner).
+ *   ASSETS & STATE: Displays realtime investor yield & SilkRail Protocol Treasury revenue, 1-click single-bond funding, and 1-tx atomic CKB Pool BondShare baskets (<=5% cap across 20-30+ merchants per tranche).
+ *   SECURITY INVARIANT: Zero shared global pool cell contention; distinct Pool BondShare xUDT (!= sUSD); enforces <=5% cap per tranche.
  */
 
 "use client";
 
 import React, { useState } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
-import { ExternalLink, Layers, Loader2, PieChart, ShieldCheck, Zap } from "lucide-react";
-import type { PoolTranche } from "@silkrail/shared";
+import {
+  Coins,
+  ExternalLink,
+  Layers,
+  Loader2,
+  PieChart,
+  ShieldCheck,
+  Zap,
+} from "lucide-react";
+import type { PoolTranche, ProtocolTreasuryLedger } from "@silkrail/shared";
 import { api, type PoolsResponse } from "../lib/api";
 
 interface Props {
   pools: PoolsResponse | null;
+  treasury: ProtocolTreasuryLedger | null;
   onRefresh: () => Promise<void>;
 }
 
-export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
+export function InvestorPoolMarketTab({ pools, treasury, onRefresh }: Props) {
   const signer = ccc.useSigner();
   const [selectedTranche, setSelectedTranche] = useState<PoolTranche>("BALANCED");
   const [amountUsd, setAmountUsd] = useState(500);
   const [tierFilter, setTierFilter] = useState<"ALL" | "A" | "B" | "C">("ALL");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function resolveInvestorAddress(): Promise<string | undefined> {
+    if (!signer) return undefined;
+    try {
+      return await signer.getRecommendedAddress();
+    } catch {
+      return undefined;
+    }
+  }
 
   async function handleAllocate() {
     setError(null);
-    setBusy(true);
+    setBusy("allocate");
     try {
-      let investorAddress: string | undefined;
-      if (signer) {
-        try {
-          investorAddress = await signer.getRecommendedAddress();
-        } catch {
-          investorAddress = undefined;
-        }
-      }
+      const investorAddress = await resolveInvestorAddress();
       await api.allocateBasket({
         investorAddress,
         amountUsd,
@@ -49,7 +60,21 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+
+  async function handleFundSingleBond(bondId: string) {
+    setError(null);
+    setBusy(`fund:${bondId}`);
+    try {
+      const investorAddress = await resolveInvestorAddress();
+      await api.fundBond(bondId, { amountUsd: 500, investorAddress });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -57,9 +82,60 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
     (b) => tierFilter === "ALL" || b.tier === tierFilter,
   );
   const latestAlloc = pools?.allocations[0] ?? null;
+  const activeTreasury = treasury ?? pools?.treasury ?? null;
 
   return (
     <div className="space-y-6">
+      {/* Realtime Yield Waterfall & SilkRail Protocol Revenue Treasury Strip */}
+      <section className="rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-[#0b4f3e] px-2.5 py-0.5 text-[10px] font-bold text-white">
+              LOOP 3 WATERFALL
+            </span>
+            <Coins className="h-4 w-4 text-[#0b4f3e]" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              Realtime Investor Yield &amp; SilkRail Protocol Revenue Treasury
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            82% Coupon Interest → BondShare Investors · 18% Interest + 0.75% Origination + 1.25% FX + 0.50% Pool Fee → Treasury
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-[#faf9f6] p-3">
+            <div className="text-slate-500">Investor Principal Amortized</div>
+            <div className="mt-1 text-lg font-bold text-slate-900">
+              ${((activeTreasury?.totalInvestorPrincipalDistributedUsdCents ?? 0) / 100).toFixed(2)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+            <div className="text-emerald-800">Investor Realtime Yield (82%)</div>
+            <div className="mt-1 text-lg font-bold text-emerald-900">
+              ${((activeTreasury?.totalInvestorInterestDistributedUsdCents ?? 0) / 100).toFixed(2)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-[#faf9f6] p-3">
+            <div className="text-slate-500">SilkRail Protocol Revenue</div>
+            <div className="mt-1 text-lg font-bold text-[#0b4f3e]">
+              ${((activeTreasury?.totalProtocolRevenueUsdCents ?? 0) / 100).toFixed(2)}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              FX ${((activeTreasury?.fxSettlementMarginUsdCents ?? 0) / 100).toFixed(2)} · Orig $
+              {((activeTreasury?.bondOriginationFeesUsdCents ?? 0) / 100).toFixed(2)} · Int $
+              {((activeTreasury?.couponInterestShareUsdCents ?? 0) / 100).toFixed(2)} · Pool $
+              {((activeTreasury?.poolManagementFeesUsdCents ?? 0) / 100).toFixed(2)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-[#faf9f6] p-3">
+            <div className="text-slate-500">Merchant Net Delivered (Fiber)</div>
+            <div className="mt-1 text-lg font-bold text-slate-900">
+              ${((activeTreasury?.totalMerchantNetDeliveredUsdCents ?? 0) / 100).toFixed(2)}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Tranche Cards + 1-Click Atomic Basket Allocation */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="space-y-4 rounded-2xl border border-[#e4e7ec] bg-white p-6 shadow-xs lg:col-span-8">
@@ -68,11 +144,12 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
               <div className="flex items-center gap-2">
                 <Layers className="h-5 w-5 text-[#0b4f3e]" />
                 <h2 className="text-lg font-semibold text-slate-900">
-                  25-Importer Diversified Bond Baskets
+                  30-Importer Tranche-Filtered Bond Baskets
                 </h2>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                UTXO-native atomic basket allocator: delivers independent BondShare xUDT cells directly to your wallet in 1 tx — zero shared-pool contention.
+                UTXO-native atomic basket allocator: filters eligible tiers per tranche and delivers distinct Pool{" "}
+                <code className="font-mono-code">BondShare</code> xUDTs in 1 CKB tx — zero shared-pool contention.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -80,7 +157,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
                 ≤ 5.0% Max / Merchant
               </span>
               <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-                {pools?.totalBonds ?? 25} Importers
+                {pools?.totalBonds ?? 30} Importers
               </span>
             </div>
           </div>
@@ -101,7 +178,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                      {t.id}
+                      {t.id} · Tier {t.eligibleTiers.join("/")}
                     </span>
                     <span className="text-lg font-bold text-[#0b4f3e]">{t.targetAprPct}% APR</span>
                   </div>
@@ -162,7 +239,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
               <h3 className="text-base font-semibold text-slate-900">Fund Import Bond Basket</h3>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Receives fractional <code className="font-mono-code">BondShare</code> xUDT cells across {pools?.totalBonds ?? 25} merchants in one atomic transaction.
+              Receives fractional Pool <code className="font-mono-code">BondShare</code> xUDTs in one atomic transaction (0.50% annual pool mgmt fee).
             </p>
 
             <div className="mt-4 space-y-3">
@@ -191,7 +268,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
                 </div>
                 <div className="mt-1 flex justify-between">
                   <span>Seeded Cohort Depth</span>
-                  <strong className="text-amber-700">{pools?.seededCohortBonds ?? 25} (Disclosed)</strong>
+                  <strong className="text-amber-700">{pools?.seededCohortBonds ?? 30} (Disclosed)</strong>
                 </div>
               </div>
 
@@ -203,17 +280,16 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy !== null}
                 onClick={handleAllocate}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0b4f3e] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#083c2f] disabled:opacity-60"
               >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}
-                Allocate to {pools?.totalBonds ?? 25}-Merchant Basket
+                {busy === "allocate" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}
+                Allocate to {selectedTranche} Basket
               </button>
             </div>
           </div>
 
-          {/* Live Fiber Micro-Coupon Cashflow Ticker */}
           <div className="mt-5 border-t border-slate-100 pt-4">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
               <Zap className="h-3.5 w-3.5 text-amber-600" />
@@ -221,7 +297,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
             </div>
             {(pools?.coupons ?? []).length === 0 ? (
               <p className="text-xs text-slate-400">
-                Trigger a retail phone sale in Tab 2 to watch real-time Fiber sUSD coupons arrive here.
+                Run a POS Checkout in Tab 1 or sale sweep in Tab 2 to watch real-time Fiber yield arrive here.
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -242,7 +318,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
         </section>
       </div>
 
-      {/* 25+ Kenyan Electronics Importer Bond Registry */}
+      {/* 30+ Electronics Importer Bond Registry (with 1-Click Single-Bond Funding on Live Testnet Bonds!) */}
       <section className="rounded-2xl border border-[#e4e7ec] bg-white p-6 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -250,7 +326,7 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
               Constituent Importer Bonds ({filteredBonds.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Combines live end-to-end CKB Testnet merchants (<span className="font-semibold text-emerald-700">LIVE TESTNET</span>) with 25 realistic Nairobi/Mombasa electronics cohorts (<span className="font-semibold text-amber-700">SANDBOX SIMULATED</span>).
+              Fund individual live Testnet bonds directly (earmarks capital for Loop 2 Shenzhen supplier Hold Invoices) or invest via diversified 20-30+ merchant tranches above.
             </p>
           </div>
 
@@ -280,51 +356,67 @@ export function InvestorPoolMarketTab({ pools, onRefresh }: Props) {
                 <th className="pb-2 font-medium">HS Focus</th>
                 <th className="pb-2 font-medium">Credit Score</th>
                 <th className="pb-2 font-medium">90d Volume</th>
-                <th className="pb-2 font-medium">Bond Principal</th>
+                <th className="pb-2 font-medium">Principal</th>
                 <th className="pb-2 font-medium">APR</th>
-                <th className="pb-2 font-medium">Source</th>
+                <th className="pb-2 font-medium">Source &amp; Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredBonds.map((b) => (
-                <tr key={b.id} className={b.isLiveTestnet ? "bg-emerald-50/40" : ""}>
-                  <td className="py-2.5">
-                    <div className="font-medium text-slate-900">{b.merchantName}</div>
-                    <div className="text-xs text-slate-500">{b.location}</div>
-                  </td>
-                  <td className="py-2.5 text-xs text-slate-600">{b.hsFocus}</td>
-                  <td className="py-2.5">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-800">
-                      {b.creditScore} (Tier {b.tier})
-                    </span>
-                  </td>
-                  <td className="py-2.5 text-xs text-slate-700">
-                    ${(b.verified90dVolumeCents / 100).toLocaleString()}
-                  </td>
-                  <td className="py-2.5 font-medium text-slate-900">
-                    ${(b.principalUsdCents / 100).toLocaleString()}
-                  </td>
-                  <td className="py-2.5 font-semibold text-[#0b4f3e]">
-                    {(b.couponBps / 100).toFixed(2)}%
-                  </td>
-                  <td className="py-2.5">
-                    {b.isLiveTestnet ? (
-                      <a
-                        href={b.bondExplorerUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-200"
-                      >
-                        LIVE TESTNET <ExternalLink className="h-3 w-3" />
-                      </a>
-                    ) : (
-                      <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                        SANDBOX SIMULATED
+              {filteredBonds.map((b) => {
+                const remainingFunding = b.principalUsdCents - (b.fundedUsdCents ?? 0);
+                return (
+                  <tr key={b.id} className={b.isLiveTestnet ? "bg-emerald-50/40" : ""}>
+                    <td className="py-2.5">
+                      <div className="font-medium text-slate-900">{b.merchantName}</div>
+                      <div className="text-xs text-slate-500">{b.location}</div>
+                    </td>
+                    <td className="py-2.5 text-xs text-slate-600">{b.hsFocus}</td>
+                    <td className="py-2.5">
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-800">
+                        {b.creditScore} (Tier {b.tier})
                       </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="py-2.5 text-xs text-slate-700">
+                      ${(b.verified90dVolumeCents / 100).toLocaleString()}
+                    </td>
+                    <td className="py-2.5 font-medium text-slate-900">
+                      ${(b.principalUsdCents / 100).toLocaleString()}
+                    </td>
+                    <td className="py-2.5 font-semibold text-[#0b4f3e]">
+                      {(b.couponBps / 100).toFixed(2)}%
+                    </td>
+                    <td className="py-2.5">
+                      {b.isLiveTestnet ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={b.bondExplorerUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-200"
+                          >
+                            LIVE TESTNET <ExternalLink className="h-3 w-3" />
+                          </a>
+                          {remainingFunding > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() => handleFundSingleBond(b.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#0b4f3e] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#083c2f] disabled:opacity-50"
+                            >
+                              {busy === `fund:${b.id}` && <Loader2 className="h-3 w-3 animate-spin" />}
+                              Fund $500
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          SANDBOX SIMULATED
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

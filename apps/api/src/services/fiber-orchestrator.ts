@@ -1,28 +1,33 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Dual Fiber Network v0.10.1 orchestrator powering (a) Hold Invoice trade escrow and (b) Pay-As-You-Sell micro-coupons.
- *   CALLED BY: apps/api/src/routes/trades.ts, apps/api/src/services/repayment-streamer.ts, and /api/health.
+ *   ROLE: Dual-direction Fiber Network v0.10.1 orchestrator powering (a) Loop 1 checkout sUSD ingress (hub->merchant), (b) Loop 2 Hold Invoice escrow (merchant->hub->hk-desk), and (c) micro-coupons (merchant->hub).
+ *   CALLED BY: apps/api/src/routes/trades.ts, checkout-service.ts, repayment-streamer.ts, and /api/health.
  *   CALLS: @ckb-ccc/fiber (FiberClient) over localhost JSON-RPC to merchant (:8227), hub (:8229), hk-desk (:8231).
- *   ASSETS & STATE: Creates/locks/settles/cancels live Testnet sUSD Hold Invoices and streams sub-second sUSD repayments.
- *   SECURITY INVARIANT: Polls hk-desk get_invoice until "Received" before settle_invoice; never leaks preimage before bank proof.
+ *   ASSETS & STATE: Persists sealed Hold preimages in gitignored apps/api/data/preimage-vault.json; executes live Testnet sUSD payments.
+ *   SECURITY INVARIANT: Polls hk-desk get_invoice until "Received" before settle_invoice; never leaks preimage over HTTP before bank proof.
  */
 
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { FiberClient } from "@ckb-ccc/fiber";
 import { ccc } from "@ckb-ccc/shell";
 import {
   ACTIVE_FIBER_USD_SCRIPT,
   ACTIVE_FIBER_USD_SYMBOL,
-  fiberRpcUrl,
-  isPaymentAsset,
   FIBER_TESTNET_CURRENCY,
+  fiberRpcUrl,
   formatRusd,
+  isPaymentAsset,
   parseRusd,
   type Hex32,
 } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PREIMAGE_VAULT_FILE = path.resolve(__dirname, "..", "..", "data", "preimage-vault.json");
 
 interface RpcChannel {
   channelId: string;
@@ -30,11 +35,11 @@ interface RpcChannel {
   state: { stateName: string };
   localBalance: string;
   remoteBalance: string;
-  offeredTlcBalance: string;
-  tlcFeeProportionalMillionths: string;
+  offeredTlcBalance?: string;
+  tlcFeeProportionalMillionths?: string;
   fundingUdtTypeScript?: { codeHash: string; hashType: string; args: string };
-  isOneWay: boolean;
-  isAcceptor: boolean;
+  isOneWay?: boolean;
+  isAcceptor?: boolean;
   enabled: boolean;
 }
 
@@ -65,7 +70,11 @@ class LiveFiberRpc {
     return res.channels ?? [];
   }
 
-  newHoldInvoice(amountRaw: bigint, paymentHash: Hex32, description: string): Promise<{ invoiceAddress: string }> {
+  newHoldInvoice(
+    amountRaw: bigint,
+    paymentHash: Hex32,
+    description: string,
+  ): Promise<{ invoiceAddress: string }> {
     return this.rpc.call("new_invoice", [
       {
         amount: ccc.numToHex(amountRaw),
@@ -79,7 +88,10 @@ class LiveFiberRpc {
     ]);
   }
 
-  newRegularInvoice(amountRaw: bigint, description: string): Promise<{ invoiceAddress: string; invoice: { data?: { paymentHash?: Hex32 } } }> {
+  newRegularInvoice(
+    amountRaw: bigint,
+    description: string,
+  ): Promise<{ invoiceAddress: string; invoice: { data?: { paymentHash?: Hex32 } } }> {
     return this.rpc.call("new_invoice", [
       {
         amount: ccc.numToHex(amountRaw),
@@ -100,7 +112,9 @@ class LiveFiberRpc {
     return this.rpc.call("get_payment", [{ paymentHash: ccc.hexFrom(paymentHash) }]);
   }
 
-  getInvoice(paymentHash: Hex32): Promise<{ status: "Open" | "Received" | "Paid" | "Cancelled" | "Expired" }> {
+  getInvoice(
+    paymentHash: Hex32,
+  ): Promise<{ status: "Open" | "Received" | "Paid" | "Cancelled" | "Expired" }> {
     return this.rpc.call("get_invoice", [{ paymentHash: ccc.hexFrom(paymentHash) }]);
   }
 
@@ -122,15 +136,33 @@ export class FiberOrchestrator {
   private preimageVault = new Map<Hex32, Hex32>();
 
   constructor() {
-    this.merchant = new LiveFiberRpc(
-      fiberRpcUrl("merchant", process.env),
-    );
-    this.hub = new LiveFiberRpc(
-      fiberRpcUrl("hub", process.env),
-    );
-    this.hkDesk = new LiveFiberRpc(
-      fiberRpcUrl("hk-desk", process.env),
-    );
+    this.merchant = new LiveFiberRpc(fiberRpcUrl("merchant", process.env));
+    this.hub = new LiveFiberRpc(fiberRpcUrl("hub", process.env));
+    this.hkDesk = new LiveFiberRpc(fiberRpcUrl("hk-desk", process.env));
+    this.loadPreimageVault();
+  }
+
+  private loadPreimageVault(): void {
+    try {
+      if (fs.existsSync(PREIMAGE_VAULT_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(PREIMAGE_VAULT_FILE, "utf8")) as Record<string, Hex32>;
+        for (const [k, v] of Object.entries(raw)) {
+          this.preimageVault.set(k as Hex32, v);
+        }
+      }
+    } catch {
+      // Ignore corrupt vault file
+    }
+  }
+
+  private savePreimageVault(): void {
+    try {
+      fs.mkdirSync(path.dirname(PREIMAGE_VAULT_FILE), { recursive: true });
+      const obj = Object.fromEntries(this.preimageVault.entries());
+      fs.writeFileSync(PREIMAGE_VAULT_FILE, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
+    } catch {
+      // Best-effort persistence
+    }
   }
 
   async getClusterStatus() {
@@ -146,24 +178,36 @@ export class FiberOrchestrator {
             client.getNodeInfo(),
             client.listChannels(),
           ]);
+          const totalLocalRaw = channels.reduce((sum, c) => sum + BigInt(c.localBalance), 0n);
+          const totalRemoteRaw = channels.reduce((sum, c) => sum + BigInt(c.remoteBalance), 0n);
           return {
             role,
             online: true,
             endpoint: client.endpoint,
             version: info.version,
             pubkey: info.pubkey,
+            totalLocalBalance: formatRusd(totalLocalRaw),
+            totalRemoteBalance: formatRusd(totalRemoteRaw),
             channels: channels.map((c) => ({
               channelId: c.channelId,
+              peer: c.pubkey,
+              peerPubkey: c.pubkey,
               state: c.state.stateName,
               localBalance: formatRusd(BigInt(c.localBalance)),
               remoteBalance: formatRusd(BigInt(c.remoteBalance)),
-              peer: c.pubkey,
-              outgoing: c.enabled && c.state.stateName.replace(/_/g, "").toLowerCase() === "channelready" &&
+              outgoing:
+                c.enabled &&
+                c.state.stateName.replace(/_/g, "").toLowerCase() === "channelready" &&
                 !(c.isOneWay && c.isAcceptor),
-              availableRaw: (BigInt(c.localBalance) - BigInt(c.offeredTlcBalance)).toString(),
-              feeMillionths: c.tlcFeeProportionalMillionths,
-              symbol: isPaymentAsset(c.fundingUdtTypeScript) ? ACTIVE_FIBER_USD_SYMBOL
-                : c.fundingUdtTypeScript ? "UDT" : "CKB",
+              availableRaw: (
+                BigInt(c.localBalance) - BigInt(c.offeredTlcBalance ?? "0")
+              ).toString(),
+              feeMillionths: c.tlcFeeProportionalMillionths ?? "0",
+              symbol: isPaymentAsset(c.fundingUdtTypeScript)
+                ? ACTIVE_FIBER_USD_SYMBOL
+                : c.fundingUdtTypeScript
+                  ? "UDT"
+                  : "CKB",
             })),
           };
         } catch (err) {
@@ -172,6 +216,8 @@ export class FiberOrchestrator {
             online: false,
             endpoint: client.endpoint,
             error: err instanceof Error ? err.message : String(err),
+            totalLocalBalance: "0",
+            totalRemoteBalance: "0",
             channels: [],
           };
         }
@@ -189,6 +235,47 @@ export class FiberOrchestrator {
     return scaled.toFixed(2);
   }
 
+  /**
+   * Scales retail checkout USD amounts to Testnet Fiber sUSD units ($1,200 -> "1.20" sUSD, clamped 0.10..5.00 sUSD).
+   */
+  computeCheckoutScaleAmount(usdCents: number): string {
+    const scaled = Math.min(5, Math.max(0.1, usdCents / 100_000));
+    return scaled.toFixed(2);
+  }
+
+  /**
+   * Loop 1 Step 4B: Relayer hub (:8229) delivers net sUSD checkout proceeds onto merchant (:8227) Fiber channel in <250ms.
+   */
+  async deliverCheckoutProceedsToMerchant(
+    amountSUsd: string,
+    description: string,
+  ): Promise<{ paymentHash: Hex32; status: "Success"; latencyMs: number; fee: string }> {
+    const start = Date.now();
+    const amountRaw = parseRusd(amountSUsd);
+    const inv = await this.merchant.newRegularInvoice(amountRaw, description);
+    const payRes = await this.hub.sendPayment(inv.invoiceAddress);
+    const paymentHash = (payRes.paymentHash || inv.invoice?.data?.paymentHash) as Hex32;
+
+    for (let i = 0; i < 40; i++) {
+      const status = await this.hub.getPayment(paymentHash);
+      if (status.status === "Success") {
+        return {
+          paymentHash,
+          status: "Success",
+          latencyMs: Date.now() - start,
+          fee: status.fee,
+        };
+      }
+      if (status.status === "Failed") {
+        throw new Error(
+          `Fiber checkout ingress (hub->merchant) failed: ${status.failedError ?? "insufficient hub->merchant channel liquidity"}`,
+        );
+      }
+      await sleep(150);
+    }
+    throw new Error("Timed out waiting for Fiber checkout ingress settlement (hub->merchant).");
+  }
+
   async createSupplierHoldInvoice(
     tradeId: string,
     amountSUsd: string,
@@ -198,6 +285,7 @@ export class FiberOrchestrator {
     const preimage = `0x${preimageBytes.toString("hex")}` as Hex32;
     const paymentHash = `0x${crypto.createHash("sha256").update(preimageBytes).digest("hex")}` as Hex32;
     this.preimageVault.set(paymentHash, preimage);
+    this.savePreimageVault();
 
     const amountRaw = parseRusd(amountSUsd);
     const res = await this.hkDesk.newHoldInvoice(
@@ -292,6 +380,8 @@ export class FiberOrchestrator {
     for (let i = 0; i < 40; i++) {
       const pay = await this.merchant.getPayment(paymentHash);
       if (pay.status === "Success") {
+        this.preimageVault.delete(paymentHash);
+        this.savePreimageVault();
         traceStore.emitXRay({
           type: "FIBER_PREIMAGE_REVEALED",
           badge: "LIVE_TESTNET",
@@ -319,26 +409,37 @@ export class FiberOrchestrator {
 
   async cancelHoldInvoice(paymentHash: Hex32, invoiceHash: Hex32): Promise<void> {
     const invoice = await this.hkDesk.getInvoice(paymentHash);
-    if (invoice.status !== "Cancelled") await this.hkDesk.cancelInvoice(paymentHash);
+    if (invoice.status !== "Cancelled") {
+      await this.hkDesk.cancelInvoice(paymentHash);
+    }
+
     let confirmed = false;
     for (let i = 0; i < 40; i++) {
       const [invoiceState, payment] = await Promise.all([
-        this.hkDesk.getInvoice(paymentHash), this.merchant.getPayment(paymentHash),
+        this.hkDesk.getInvoice(paymentHash),
+        this.merchant.getPayment(paymentHash),
       ]);
-      if (payment.status === "Success") throw new Error("This payment already settled.");
+      if (payment.status === "Success") {
+        throw new Error("This payment already settled.");
+      }
       if (invoiceState.status === "Cancelled" && payment.status === "Failed") {
         confirmed = true;
         break;
       }
       await sleep(300);
     }
-    if (!confirmed) throw new Error("Refund confirmation is pending. Check again shortly.");
+    if (!confirmed) {
+      throw new Error("Refund confirmation is pending. Check again shortly.");
+    }
+
     this.preimageVault.delete(paymentHash);
+    this.savePreimageVault();
+
     traceStore.emitXRay({
       type: "FIBER_HOLD_CANCELLED",
       badge: "LIVE_TESTNET",
       node: "hk-desk",
-      title: `Fiber Hold Cancelled — Atomic Refund`,
+      title: `Fiber Hold Cancelled — Zero-Gas Atomic Refund`,
       summary: `Hold invoice cancelled prior to preimage reveal; 100% of ${ACTIVE_FIBER_USD_SYMBOL} returned to merchant channel`,
       paymentHash,
       invoiceHash,
@@ -347,8 +448,8 @@ export class FiberOrchestrator {
   }
 
   /**
-   * Pay-As-You-Sell Micro-Coupon Stream:
-   * Fires an instant single-hop Fiber sUSD repayment from merchant -> hub in <1 second.
+   * Direct Pay-As-You-Sell Micro-Coupon Stream:
+   * Fires an instant single-hop Fiber sUSD repayment from merchant -> hub in <250ms.
    */
   async sendMicroCouponPayment(
     amountSUsd: string,
@@ -373,7 +474,7 @@ export class FiberOrchestrator {
       if (status.status === "Failed") {
         throw new Error(`Fiber micro-coupon failed: ${status.failedError ?? "unknown"}`);
       }
-      await sleep(200);
+      await sleep(150);
     }
     throw new Error("Timed out waiting for Fiber micro-coupon settlement.");
   }

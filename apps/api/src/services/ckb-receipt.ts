@@ -16,7 +16,14 @@ import {
   type TripleEntryReceiptData,
 } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
-import { getCkbClient, getNodeSigner, getPublicWallet, loadDeployedScripts } from "./ckb-env.js";
+import {
+  CKB_PRIORITY_FEE_RATE,
+  getCkbClient,
+  getNodeSigner,
+  getPublicWallet,
+  loadDeployedScripts,
+  waitTxConfirmed,
+} from "./ckb-env.js";
 
 const ATTESTATION_DOMAIN = new TextEncoder().encode("SILKRAIL_RECEIPT_V1");
 
@@ -140,10 +147,10 @@ export async function mintTripleEntryReceipt(params: {
     await tx.completeInputsByCapacity(hubSigner);
   }
 
-  await tx.completeFeeBy(hubSigner);
+  await tx.completeFeeBy(hubSigner, CKB_PRIORITY_FEE_RATE);
 
   const txHash = (await hubSigner.sendTransaction(tx)) as Hex32;
-  await client.waitTransaction(txHash, 1);
+  await waitTxConfirmed(client, txHash);
   const explorerUrl = `${CKB_TESTNET_EXPLORER}/transaction/${txHash}`;
 
   traceStore.emitXRay({

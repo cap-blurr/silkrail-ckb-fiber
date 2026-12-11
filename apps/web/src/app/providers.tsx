@@ -13,13 +13,22 @@ import React, { useMemo } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const defaultClient = useMemo(() => new ccc.ClientPublicTestnet(), []);
+  const clientOptions = useMemo(
+    () => [
+      {
+        name: "CKB Testnet",
+        client: new ccc.ClientPublicTestnet(),
+      },
+    ],
+    [],
+  );
 
   return (
     <ccc.Provider
       name="SilkRail Trade & Credit"
       icon="/icon.svg"
-      defaultClient={defaultClient}
+      defaultClient={clientOptions[0].client}
+      clientOptions={clientOptions}
     >
       {children}
     </ccc.Provider>

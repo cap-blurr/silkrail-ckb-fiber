@@ -13,10 +13,10 @@ import crypto from "node:crypto";
 import {
   ACTIVE_FIBER_USD_SYMBOL,
   FIBER_NODES,
-  fiberRpcUrl,
-  isPaymentAsset,
   RUSD_UNIT,
+  fiberRpcUrl,
   formatRusd,
+  isPaymentAsset,
   parseRusd,
 } from "@silkrail/shared";
 import { FiberNodeClient } from "./fiber-rpc.js";
@@ -27,22 +27,28 @@ async function waitForChannelReady(
   client: FiberNodeClient,
   pubkey: string,
   label: string,
+  minLocalBalance = 1n,
   timeoutMs = 240_000,
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const channels = await client.listChannels(pubkey, false);
-    const ready = channels.find(
-      (c) => isPaymentAsset(c.fundingUdtTypeScript) && c.state.stateName.replace(/_/g, "").toUpperCase() === "CHANNELREADY" && c.enabled,
+    const readyChannels = channels.filter(
+      (c) =>
+        isPaymentAsset(c.fundingUdtTypeScript) &&
+        c.state.stateName.replace(/_/g, "").toUpperCase() === "CHANNELREADY" &&
+        c.enabled,
     );
-    if (ready) {
+    const totalLocal = readyChannels.reduce((sum, c) => sum + BigInt(c.localBalance), 0n);
+    if (readyChannels.length > 0 && totalLocal >= minLocalBalance) {
+      const latest = readyChannels[readyChannels.length - 1];
       console.log(
-        `[${label}] CHANNEL_READY: ${ready.channelId} | local=${formatRusd(BigInt(ready.localBalance))} ${ACTIVE_FIBER_USD_SYMBOL} | remote=${formatRusd(BigInt(ready.remoteBalance))} ${ACTIVE_FIBER_USD_SYMBOL}`,
+        `[${label}] CHANNEL_READY (${readyChannels.length}ch) | totalLocal=${formatRusd(totalLocal)} ${ACTIVE_FIBER_USD_SYMBOL} | latest=${latest.channelId}`,
       );
-      return ready.channelId;
+      return latest.channelId;
     }
-    const pending = channels[0]?.state?.stateName ?? "WAITING_FOR_FUNDING";
-    console.log(`[${label}] Channel state: ${pending}...`);
+    const pending = channels.map((c) => c.state.stateName).join(", ") || "WAITING_FOR_FUNDING";
+    console.log(`[${label}] Channel states: ${pending}...`);
     await sleep(5_000);
   }
   throw new Error(`Timed out waiting for CHANNEL_READY on ${label}`);
@@ -55,15 +61,27 @@ async function ensureChannel(
   label: string,
 ): Promise<string> {
   const existing = await sender.listChannels(receiverPubkey, false);
-  const active = existing.find((c) => isPaymentAsset(c.fundingUdtTypeScript) && !c.state.stateName.toUpperCase().includes("SHUTTING"));
-  if (!active) {
-    console.log(`[${label}] Opening public ${formatRusd(fundingAmount)} ${ACTIVE_FIBER_USD_SYMBOL} channel...`);
+  const activeChannels = existing.filter(
+    (c) =>
+      isPaymentAsset(c.fundingUdtTypeScript) &&
+      !c.state.stateName.toUpperCase().includes("SHUTTING"),
+  );
+  const totalLocal = activeChannels.reduce((sum, c) => sum + BigInt(c.localBalance), 0n);
+  const minThreshold = fundingAmount / 2n;
+
+  if (activeChannels.length === 0 || totalLocal < minThreshold) {
+    console.log(
+      `[${label}] Outbound local=${formatRusd(totalLocal)} ${ACTIVE_FIBER_USD_SYMBOL} (< ${formatRusd(minThreshold)}); opening public ${formatRusd(fundingAmount)} ${ACTIVE_FIBER_USD_SYMBOL} channel...`,
+    );
     const res = await sender.openUsdChannel(receiverPubkey, fundingAmount, true);
     console.log(`[${label}] temporary_channel_id=${res.temporaryChannelId}`);
   } else {
-    console.log(`[${label}] Existing channel found (${active.state.stateName}).`);
+    console.log(
+      `[${label}] Existing bidirectional capacity OK (${activeChannels.length}ch, local=${formatRusd(totalLocal)} ${ACTIVE_FIBER_USD_SYMBOL}).`,
+    );
+    return activeChannels[0].channelId;
   }
-  return waitForChannelReady(sender, receiverPubkey, label);
+  return waitForChannelReady(sender, receiverPubkey, label, minThreshold);
 }
 
 async function main(): Promise<void> {
@@ -83,14 +101,22 @@ async function main(): Promise<void> {
   console.log(`  hub      : ${hInfo.pubkey}`);
   console.log(`  hk-desk  : ${dInfo.pubkey}`);
 
-  await merchant.connectPeer(process.env.FIBER_HUB_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}`, false);
-  await hub.connectPeer(process.env.FIBER_HK_DESK_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}`, false);
+  await merchant.connectPeer(
+    process.env.FIBER_HUB_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES.hub.p2pPort}`,
+    false,
+  );
+  await hub.connectPeer(
+    process.env.FIBER_HK_DESK_P2P || `/ip4/127.0.0.1/tcp/${FIBER_NODES["hk-desk"].p2pPort}`,
+    false,
+  );
   await sleep(1_500);
   console.log("Peers connected: merchant <-> hub <-> hk-desk");
 
-  // Fund 100 sUSD per hop (plenty for multiple Hold Invoices + micro-coupon streams)
+  // Fund 100 sUSD per hop — INCLUDING bidirectional hub->merchant so Loop 1 POS Checkout Ingress
+  // (hub -> merchant) and Loop 2 Supplier Hold Invoices (merchant -> hub -> hk-desk) BOTH have ~100 sUSD capacity!
   const channelAmount = parseRusd("100");
   await ensureChannel(merchant, hInfo.pubkey, channelAmount, "merchant->hub");
+  await ensureChannel(hub, mInfo.pubkey, channelAmount, "hub->merchant");
   await ensureChannel(hub, dInfo.pubkey, channelAmount, "hub->hk-desk");
 
   // Wait briefly for channel announcements to propagate across the 2-hop graph

@@ -24,6 +24,7 @@ contracts/build/
 
 # Scratch / local-only notes (never committed)
 tmp/
+.superpowers/
 
 # OS / Editor
 .DS_Store

@@ -22,7 +22,9 @@ import {
 import type {
   CreditScoreBreakdown,
   MerchantBondRecord,
+  MerchantCheckoutEvent,
   MicroCouponStreamEvent,
+  ProtocolTreasuryLedger,
   TradeOrder,
   XRayEvent,
 } from "@silkrail/shared";
@@ -40,24 +42,37 @@ export default function HomePage() {
   const [xrayOpen, setXrayOpen] = useState(false);
 
   const [health, setHealth] = useState<ClusterHealth | null>(null);
+  const [checkouts, setCheckouts] = useState<MerchantCheckoutEvent[]>([]);
   const [trades, setTrades] = useState<TradeOrder[]>([]);
   const [credit, setCredit] = useState<CreditScoreBreakdown | null>(null);
   const [liveBonds, setLiveBonds] = useState<MerchantBondRecord[]>([]);
   const [coupons, setCoupons] = useState<MicroCouponStreamEvent[]>([]);
   const [pools, setPools] = useState<PoolsResponse | null>(null);
+  const [treasury, setTreasury] = useState<ProtocolTreasuryLedger | null>(null);
   const [xrayEvents, setXrayEvents] = useState<XRayEvent[]>([]);
   const [loading, setLoading] = useState(true);
 
   const refreshAll = useCallback(async () => {
     await Promise.allSettled([
-      api.health().then(setHealth).catch(() => setHealth(null)),
+      api.health().then((h) => {
+        setHealth(h);
+        if (h.treasury) setTreasury(h.treasury);
+      }).catch(() => setHealth(null)),
+      api.listCheckouts().then(({ checkouts, treasury }) => {
+        setCheckouts(checkouts);
+        if (treasury) setTreasury(treasury);
+      }),
       api.listTrades().then(({ trades }) => setTrades(trades)),
       api.getCreditScore().then(({ credit }) => setCredit(credit)),
-      api.listBonds().then(({ liveBonds, coupons }) => {
+      api.listBonds().then(({ liveBonds, coupons, treasury }) => {
         setLiveBonds(liveBonds);
         setCoupons(coupons);
+        if (treasury) setTreasury(treasury);
       }),
-      api.getPools().then(setPools),
+      api.getPools().then((p) => {
+        setPools(p);
+        if (p.treasury) setTreasury(p.treasury);
+      }),
       api.listXRayEvents().then(({ events }) => setXrayEvents(events)),
     ]);
     setLoading(false);
@@ -188,7 +203,9 @@ export default function HomePage() {
         {activeTab === "importer" && (
           <ImporterCheckoutTab
             health={health}
+            checkouts={checkouts}
             trades={trades}
+            liveBonds={liveBonds}
             onRefresh={refreshAll}
             onOpenXRay={() => setXrayOpen(true)}
           />
@@ -202,7 +219,11 @@ export default function HomePage() {
           />
         )}
         {activeTab === "investor" && (
-          <InvestorPoolMarketTab pools={pools} onRefresh={refreshAll} />
+          <InvestorPoolMarketTab
+            pools={pools}
+            treasury={treasury}
+            onRefresh={refreshAll}
+          />
         )}
       </main>
 

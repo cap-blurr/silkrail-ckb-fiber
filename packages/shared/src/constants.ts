@@ -131,6 +131,73 @@ export const FIBER_TESTNET_BOOTNODES: readonly string[] = [
 export const TRIPLE_ENTRY_RECEIPT_BYTES = 145 as const;
 export const MERCHANT_BOND_BYTES = 68 as const;
 
+export const AI_MODEL_CONFIG = {
+  PROVIDER: "Z.ai" as const,
+  DEFAULT_BASE_URL: "https://api.z.ai/api/paas/v4" as const,
+  DEFAULT_MODEL: "glm-5.3-flash" as const,
+  FALLBACK_MODEL: "deterministic-hs-rules" as const,
+} as const;
+
+export const EVM_RELAYER_CONFIG = {
+  NETWORK_NAME: "Base Sepolia" as const,
+  CHAIN_ID: 84532 as const,
+  DEFAULT_RPC_URL: "https://sepolia.base.org" as const,
+  DEFAULT_USDC_CONTRACT: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as const,
+  DEFAULT_TREASURY_ADDRESS: "0x71C7656EC7ab88b098defB751B7401B5f6d8976F" as const,
+  USDC_DECIMALS: 6 as const,
+  REQUIRED_CONFIRMATIONS: 2 as const,
+} as const;
+
+export const WATERFALL_CONFIG = {
+  DEFAULT_SWEEP_PCT: 10 as const,
+  MIN_SWEEP_PCT: 5 as const,
+  MAX_SWEEP_PCT: 20 as const,
+  /** 82% of coupon interest income streams to BondShare investors (spec band: 80-85%). */
+  INVESTOR_INTEREST_SHARE_BPS: 8200 as const,
+  /** 18% of coupon interest income accrues to SilkRail Protocol Treasury (spec band: 15-20%). */
+  PROTOCOL_INTEREST_SHARE_BPS: 1800 as const,
+  /** 0.75% bond origination / facilitation fee (spec band: 0.5-1.0%). */
+  BOND_ORIGINATION_FEE_BPS: 75 as const,
+  /** 1.25% cross-border settlement FX margin (spec band: 1.0-1.5%). */
+  SETTLEMENT_FX_MARGIN_BPS: 125 as const,
+  /** 0.50% annualized diversified pool management fee. */
+  POOL_MANAGEMENT_FEE_BPS: 50 as const,
+} as const;
+
+export const AIRWALLEX_SANDBOX_CONFIG = {
+  DEFAULT_BASE_URL: "https://api-demo.airwallex.com" as const,
+  RAIL_A_PAYMENT_METHOD: "LOCAL" as const,
+  RAIL_B_PAYMENT_METHOD: "SWIFT" as const,
+  RAIL_B_FEE_PAID_BY: "PAYER" as const, // OUR fee mode: zero correspondent shaving
+} as const;
+
+export const CORRIDOR_CONFIG = {
+  KE_MPESA: {
+    corridor: "KE_MPESA" as const,
+    countryName: "Kenya",
+    countryIso: "KE",
+    currency: "KES" as const,
+    provider: "FONBNK" as const,
+    rail: "ke_safaricom_mpesa" as const,
+    railLabel: "M-Pesa STK Push (Fonbnk · ke_safaricom)",
+    taxIdLabel: "KRA PIN",
+    defaultTaxId: "P051948271K",
+    defaultFxRatePerUsd: 129.5,
+  },
+  NG_BANK: {
+    corridor: "NG_BANK" as const,
+    countryName: "Nigeria",
+    countryIso: "NG",
+    currency: "NGN" as const,
+    provider: "QADI" as const,
+    rail: "ng_bank_transfer" as const,
+    railLabel: "NGN Bank Transfer (Qadi · ng-bank-rail-01)",
+    taxIdLabel: "FIRS TIN",
+    defaultTaxId: "10482910-0001",
+    defaultFxRatePerUsd: 1580.0,
+  },
+} as const;
+
 export function formatRusd(raw: bigint): string {
   const negative = raw < 0n;
   const abs = negative ? -raw : raw;

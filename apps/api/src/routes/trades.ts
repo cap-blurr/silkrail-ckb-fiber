@@ -1,29 +1,58 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Express router driving Steps 1-9 of the Kenya-to-China Trade Settlement & Triple-Entry Receipt flow.
+ *   ROLE: Express router driving Loop 2 Kenya (Fonbnk M-Pesa) & Nigeria (Qadi Bank) -> HK/Mainland China USD Settlement, Airwallex/Rail A/Rail B payouts, atomic refunds, and 145B Triple-Entry Receipts.
  *   CALLED BY: apps/api/src/index.ts (mounted at /api/trades) and apps/web ImporterCheckoutTab.
- *   CALLS: ai-invoice.ts, qadi.ts, fiber-orchestrator.ts, china-payout.ts, ckb-receipt.ts, traceStore.
- *   ASSETS & STATE: Orchestrates KES quote -> Base USDC webhook -> Fiber Hold Lock -> HK CHATS Payout -> Preimage -> 145B CKB Cell.
- *   SECURITY INVARIANT: Never reveals Hold preimage until ChinaPayoutAdapter returns SETTLED with matching invoiceHash.
+ *   CALLS: ai-invoice.ts (GLM-5.3-Flash), onramp-router.ts (Fonbnk/Qadi), fiber-orchestrator.ts, china-payout.ts (Airwallex + Simulator), ckb-receipt.ts, traceStore.
+ *   ASSETS & STATE: Orchestrates proforma extraction -> SAFE 1039/0110 invoice -> local fiat quote -> Fiber Hold Lock -> HK CHATS / SWIFT OUR Payout -> Preimage (or cancel_invoice refund) -> 145B CKB Cell + FX margin treasury.
+ *   SECURITY INVARIANT: Never reveals Hold preimage until HK->China payout returns SETTLED with matching 32B invoiceHash; automatically cancels & refunds Hold TLC on bank rejection.
  */
 
-import { checkoutRouteIssue } from "@silkrail/shared";
 import crypto from "node:crypto";
-import { Router } from "express";
-import type { BankRail, KenyaRail, TradeOrder } from "@silkrail/shared";
+import { Router, type Request, type Response } from "express";
+import {
+  WATERFALL_CONFIG,
+  checkoutRouteIssue,
+  type BankRail,
+  type CustomsExportCode,
+  type PaymentCorridor,
+  type TradeOrder,
+} from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
-import { computeSupplierIdHash, generateCommercialInvoice } from "../services/ai-invoice.js";
-import { chinaPayoutAdapter } from "../services/china-payout.js";
+import {
+  computeSupplierIdHash,
+  extractProformaWithGlm,
+  generateCommercialInvoice,
+  type InvoiceAttachment,
+} from "../services/ai-invoice.js";
+import { executeHkChinaPayout } from "../services/china-payout.js";
 import { checkReceiptSigner, getPublicWallet } from "../services/ckb-env.js";
 import { mintTripleEntryReceipt } from "../services/ckb-receipt.js";
 import { fiberOrchestrator } from "../services/fiber-orchestrator.js";
-import { buildSimulatedWebhookPayload, createKenyaQuote } from "../services/qadi.js";
+import { buildCorridorWebhookPayload, createCorridorQuote } from "../services/onramp-router.js";
 
 export const tradesRouter = Router();
 const settling = new Set<string>();
 
 tradesRouter.get("/", (_req, res) => {
   res.json({ trades: traceStore.getTrades() });
+});
+
+tradesRouter.post("/parse-proforma", async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      proformaText?: string;
+      imageDataUrl?: string;
+      corridor?: PaymentCorridor;
+    };
+    const extraction = await extractProformaWithGlm({
+      proformaText: body.proformaText,
+      imageDataUrl: body.imageDataUrl,
+      corridor: body.corridor,
+    });
+    res.json({ extraction });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 tradesRouter.get("/:id", (req, res) => {
@@ -35,27 +64,33 @@ tradesRouter.get("/:id", (req, res) => {
   res.json({ trade });
 });
 
-/**
- * Steps 1-3: Create Trade Order -> Generate HS-coded Commercial Invoice + blake2b hash -> Qadi KES Quote.
- */
 tradesRouter.post("/", async (req, res) => {
   try {
-    const body = req.body as {
+    const body = (req.body ?? {}) as {
+      corridor?: PaymentCorridor;
       importerName?: string;
       importerKraPin?: string;
+      importerTaxId?: string;
       supplierName?: string;
       itemDescription?: string;
       quantity?: number;
       usdAmount?: number;
       usdCents?: number;
-      kenyaRail?: KenyaRail;
+      hsCodeOverride?: string;
+      incoterms?: "FOB Shenzhen" | "CIF Mombasa" | "CIF Lagos" | "EXW Hong Kong";
+      mpesaPhone?: string;
       bankRail?: BankRail;
+      customsExportCode?: CustomsExportCode;
       beneficiaryAccount?: string;
       beneficiarySwift?: string;
-      attachments?: Array<{ kind: "image" | "pdf"; mimeType: string; dataBase64: string }>;
+      fundedByBondId?: string;
+      attachments?: InvoiceAttachment[];
     };
 
-    const importerName = body.importerName?.trim() || "Luthuli Tech Hub Ltd";
+    const corridor: PaymentCorridor = body.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
+    const importerName =
+      body.importerName?.trim() ||
+      (corridor === "NG_BANK" ? "Ikeja Computer Village Imports Ltd" : "Luthuli Tech Hub Ltd");
     const supplierName = body.supplierName?.trim() || "Huaqiangbei Mobile HK Ltd";
     const itemDescription = body.itemDescription?.trim() || "iPhone 16 Pro Max 256GB (Factory Sealed)";
     const quantity = Math.max(1, Number(body.quantity ?? 10));
@@ -63,49 +98,85 @@ tradesRouter.post("/", async (req, res) => {
       100,
       Math.round(body.usdCents ?? (body.usdAmount ? Number(body.usdAmount) * 100 : 1_250_00)),
     );
-    const kenyaRail: KenyaRail = body.kenyaRail || "ke-mpesa-rail-04";
     const bankRail: BankRail = body.bankRail || "HK_CHATS";
+
+    // Closed-loop bond disbursement check: if funding via earmarked bond credit, validate available balance
+    let fundedByBondId: string | undefined;
+    if (body.fundedByBondId) {
+      const bond = traceStore.getLiveBond(body.fundedByBondId);
+      if (!bond) {
+        res.status(404).json({ error: `Earmarked bond ${body.fundedByBondId} not found.` });
+        return;
+      }
+      if ((bond.earmarkedSupplierCreditUsdCents ?? 0) <= 0) {
+        res.status(400).json({
+          error: `Bond ${bond.id} has $0 earmarked supplier credit remaining. Fund the bond in Tab 3 first.`,
+        });
+        return;
+      }
+      fundedByBondId = bond.id;
+    }
 
     const merchantWallet = getPublicWallet("merchant");
     const invoice = await generateCommercialInvoice({
+      corridor,
       importerName,
-      importerKraPin: body.importerKraPin,
+      importerKraPin: body.importerTaxId || body.importerKraPin,
       supplierName,
       bankRail,
+      customsExportCode: body.customsExportCode,
       beneficiaryAccount: body.beneficiaryAccount,
       beneficiarySwift: body.beneficiarySwift,
       itemDescription,
       quantity,
       usdCents,
+      hsCodeOverride: body.hsCodeOverride,
+      incoterms: body.incoterms,
       attachments: Array.isArray(body.attachments) ? body.attachments : undefined,
     });
 
-    const quote = await createKenyaQuote(usdCents, kenyaRail);
+    const onramp = await createCorridorQuote({
+      corridor,
+      usdCents,
+      mpesaPhone: body.mpesaPhone,
+    });
     const supplierIdHash = computeSupplierIdHash(supplierName, invoice.beneficiaryAccount);
     const fiberScaleSUsd = fiberOrchestrator.computeTestnetScaleAmount(usdCents);
+    const protocolFxFeeUsdCents = Math.round(
+      (usdCents * WATERFALL_CONFIG.SETTLEMENT_FX_MARGIN_BPS) / 10_000,
+    );
 
     const trade: TradeOrder = {
       id: `trd_${crypto.randomBytes(5).toString("hex")}`,
       createdAt: new Date().toISOString(),
-      stage: "QADI_QUOTED",
+      stage: "ONRAMP_QUOTED",
+      corridor,
+      localCurrency: onramp.localCurrency,
+      localAmount: onramp.localAmount,
+      fxRatePerUsd: onramp.fxRatePerUsd,
       importerName,
       merchantLockHash: merchantWallet.lockHash,
       supplierName,
       supplierIdHash,
-      kenyaRail,
+      kenyaRail: corridor === "KE_MPESA" ? "ke-mpesa-rail-04" : undefined,
       bankRail,
+      customsExportCode: invoice.customsExportCode,
+      wireFeeMode: invoice.wireFeeMode,
+      fundedByBondId,
+      protocolFxFeeUsdCents,
       usdCents,
-      kesAmount: quote.kesAmount,
-      fxRateKesPerUsd: quote.fxRateKesPerUsd,
+      kesAmount: onramp.localAmount,
+      fxRateKesPerUsd: onramp.fxRatePerUsd,
       fiberScaleSUsd,
       invoice,
+      onramp,
       qadi: {
-        quoteId: quote.quoteId,
-        orderId: quote.orderId,
-        rail: kenyaRail,
-        badge: quote.badge,
-        baseUsdcAmount: quote.baseUsdcAmount,
-        rawResponse: quote.rawResponse,
+        quoteId: onramp.quoteId,
+        orderId: onramp.orderId,
+        rail: onramp.rail,
+        badge: onramp.badge,
+        baseUsdcAmount: onramp.baseUsdcAmount,
+        rawResponse: onramp.rawResponse,
       },
     };
 
@@ -117,12 +188,13 @@ tradesRouter.post("/", async (req, res) => {
 });
 
 /**
- * Steps 4-9: Qadi fiat_order.fulfilled webhook -> Fiber Hold Invoice Lock -> HK CHATS Payout ->
- * Preimage Reveal -> Live CKB Testnet 145B TripleEntryReceiptCell Anchor!
- * Optional body flag { holdOnly: true } stops right after Step 6 (Inflight) to demonstrate cancel/refund.
+ * Steps 4-9: On-ramp webhook (Fonbnk KE M-Pesa / Qadi NG Bank) -> Fiber Hold Invoice Lock ->
+ * HK->China Payout (Airwallex Sandbox or Simulator; Rail A CHATS or Rail B SWIFT OUR) ->
+ * Preimage Reveal (or zero-gas atomic cancel_invoice refund on bank rejection) ->
+ * Live CKB Testnet 145B TripleEntryReceiptCell Anchor + Protocol FX Margin accounting.
  */
-tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
-  const trade = traceStore.getTrade(req.params.id);
+async function handleOnrampWebhook(req: Request, res: Response) {
+  const trade = traceStore.getTrade(String(req.params.id));
   if (!trade) {
     res.status(404).json({ error: "Trade not found" });
     return;
@@ -132,8 +204,10 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
     res.json({ trade });
     return;
   }
+
   const cluster = await fiberOrchestrator.getClusterStatus();
-  if (settling.has(trade.id) || trade.stage !== "QADI_QUOTED") {
+  const isQuoted = trade.stage === "ONRAMP_QUOTED" || trade.stage === "QADI_QUOTED";
+  if (settling.has(trade.id) || !isQuoted) {
     res.status(409).json({ error: "This trade has already started settlement.", trade });
     return;
   }
@@ -145,25 +219,40 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
 
   settling.add(trade.id);
   try {
-    const { holdOnly = false } = (req.body ?? {}) as { holdOnly?: boolean };
+    const { holdOnly = false, simulateBankFailure = false } = (req.body ?? {}) as {
+      holdOnly?: boolean;
+      simulateBankFailure?: boolean;
+    };
 
-    if (!holdOnly) {
+    if (!holdOnly && !simulateBankFailure) {
       try {
         await checkReceiptSigner(trade.merchantLockHash);
       } catch (err) {
-        res.status(503).json({ error: err instanceof Error ? err.message : "Receipt signer unavailable", trade });
+        res.status(503).json({
+          error: err instanceof Error ? err.message : "Receipt signer unavailable",
+          trade,
+        });
         return;
       }
     }
+    const corridor: PaymentCorridor = trade.corridor ?? "KE_MPESA";
+    const quoteId = trade.onramp?.quoteId ?? trade.qadi.quoteId;
+    const baseUsdcAmount = trade.onramp?.baseUsdcAmount ?? trade.qadi.baseUsdcAmount;
+    const localAmount = trade.localAmount ?? trade.kesAmount;
 
-    // Step 4: Confirm KES -> Base USDC settled via Qadi webhook
-    const webhook = buildSimulatedWebhookPayload(
-      trade.id,
-      trade.qadi.quoteId,
-      trade.qadi.baseUsdcAmount,
-    );
+    // Step 4: Confirm local fiat -> Base USDC settled via corridor provider webhook
+    const webhook = buildCorridorWebhookPayload({
+      corridor,
+      tradeId: trade.id,
+      quoteId,
+      baseUsdcAmount,
+      localAmount,
+    });
+    if (trade.onramp) {
+      trade.onramp.webhookFulfilledAt = webhook.payload.fulfilledAt;
+    }
     trade.qadi.webhookFulfilledAt = webhook.payload.fulfilledAt;
-    trade.stage = "KES_COLLECTED_USDC_SETTLED";
+    trade.stage = "FIAT_COLLECTED_USDC_SETTLED";
     traceStore.upsertTrade(trade);
 
     // Step 5: HK Desk issues Fiber Hold Invoice (sha256 paymentHash; preimage sealed)
@@ -173,7 +262,7 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
       trade.invoice.invoiceHash,
     );
 
-    // Step 6: Merchant node locks sUSD in Fiber TLC across merchant -> hub -> hk-desk (Inflight)
+    // Step 6: Merchant node locks sUSD in Fiber TLC across merchant -> hub -> hk-desk (Inflight -> Received)
     await fiberOrchestrator.lockHoldPayment(
       hold.invoiceAddress,
       hold.paymentHash,
@@ -194,36 +283,51 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
       return;
     }
 
-    // Step 7: China / HK USD Bank Payout tagged with CKB blake2b invoiceHash
-    const payoutInit = await chinaPayoutAdapter.initiateUsdPayout({
+    // Step 7: Hong Kong -> Mainland China USD Bank Payout (Airwallex Sandbox or Simulator; Rail A or Rail B OUR)
+    const { init: payoutInit, status: payoutStatus } = await executeHkChinaPayout({
       tradeId: trade.id,
+      invoiceNumber: trade.invoice.invoiceNumber,
       invoiceHash: trade.invoice.invoiceHash,
+      hsCode: trade.invoice.items[0]?.hsCode ?? "8517.13.00",
       beneficiaryName: trade.supplierName,
       bankRail: trade.bankRail,
+      customsExportCode: trade.customsExportCode ?? trade.invoice.customsExportCode,
       accountNumber: trade.invoice.beneficiaryAccount,
       swiftOrBankCode: trade.invoice.beneficiarySwift,
       usdCents: BigInt(trade.usdCents),
       fiberPaymentHash: hold.paymentHash,
+      simulateFailure: simulateBankFailure,
     });
-    const payoutStatus = await chinaPayoutAdapter.getPayoutStatus(payoutInit.payoutRef);
-    if (payoutStatus.status !== "SETTLED") {
-      await fiberOrchestrator.cancelHoldInvoice(hold.paymentHash, trade.invoice.invoiceHash);
-      trade.fiber.status = "Cancelled";
-      trade.stage = "CANCELLED_REFUNDED";
-      traceStore.upsertTrade(trade);
-      res.status(502).json({ error: "China payout failed; Fiber Hold Invoice atomically refunded.", trade });
-      return;
-    }
 
     trade.chinaPayout = {
       adapter: payoutStatus.adapter,
       payoutRef: payoutInit.payoutRef,
       bankRail: trade.bankRail,
+      paymentMethod: payoutStatus.paymentMethod,
+      feeMode: payoutStatus.feeMode,
+      customsExportCode: payoutStatus.customsExportCode,
+      threeWayMatch: payoutStatus.threeWayMatch,
       status: payoutStatus.status,
       chatsReference: payoutStatus.chatsReference,
       bankProofHash: payoutStatus.bankProofHash,
+      failureReason: payoutStatus.failureReason,
       badge: payoutStatus.badge,
     };
+
+    if (payoutStatus.status !== "SETTLED") {
+      await fiberOrchestrator.cancelHoldInvoice(hold.paymentHash, trade.invoice.invoiceHash);
+      trade.fiber.status = "Cancelled";
+      trade.stage = "CANCELLED_REFUNDED";
+      traceStore.upsertTrade(trade);
+      res.json({
+        trade,
+        refunded: true,
+        reason: payoutStatus.failureReason ?? "China payout rejected; Fiber Hold Invoice atomically refunded.",
+        webhookSignature: webhook.signature,
+      });
+      return;
+    }
+
     trade.stage = "CHINA_PAYOUT_SETTLED";
     traceStore.upsertTrade(trade);
 
@@ -255,8 +359,27 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
       badge: "LIVE_TESTNET",
     };
     trade.stage = "CKB_RECEIPT_ANCHORED";
-    traceStore.upsertTrade(trade);
 
+    // Deduct earmarked bond credit if closed-loop working-capital disbursement was used
+    if (trade.fundedByBondId) {
+      const bond = traceStore.getLiveBond(trade.fundedByBondId);
+      if (bond && (bond.earmarkedSupplierCreditUsdCents ?? 0) > 0) {
+        bond.earmarkedSupplierCreditUsdCents = Math.max(
+          0,
+          (bond.earmarkedSupplierCreditUsdCents ?? 0) - trade.usdCents,
+        );
+        traceStore.upsertLiveBond(bond);
+      }
+    }
+
+    // Accrue SilkRail 1.25% cross-border settlement FX margin in Protocol Revenue Treasury
+    traceStore.recordTreasuryDelta({
+      fxSettlementMarginUsdCents:
+        trade.protocolFxFeeUsdCents ??
+        Math.round((trade.usdCents * WATERFALL_CONFIG.SETTLEMENT_FX_MARGIN_BPS) / 10_000),
+    });
+
+    traceStore.upsertTrade(trade);
     res.json({ trade, webhookSignature: webhook.signature });
   } catch (err) {
     trade.stage = "FAILED";
@@ -268,7 +391,10 @@ tradesRouter.post("/:id/qadi-webhook", async (req, res) => {
   } finally {
     settling.delete(trade.id);
   }
-});
+}
+
+tradesRouter.post("/:id/onramp-webhook", handleOnrampWebhook);
+tradesRouter.post("/:id/qadi-webhook", handleOnrampWebhook);
 
 /**
  * Failure-mode demo endpoint: cancels an Inflight Hold Invoice -> 100% atomic refund!
