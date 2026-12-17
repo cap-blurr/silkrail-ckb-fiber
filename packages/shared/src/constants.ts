@@ -59,8 +59,11 @@ export const XUDT_TESTNET_CELL_DEP_TYPE_ID: SnakeCaseScript = {
 
 // SilkRail Testnet USD (sUSD) — official KnownScript.XUdt minted by hub lock_hash + 00000000 flags
 // Used on Testnet because Stable++ RUSD Testnet entered Recovery Mode / Faucet Error #26.
-export const SUSD_ISSUER_LOCK_HASH =
-  "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968" as const;
+export const SUSD_ISSUER_LOCK_HASH: `0x${string}` = (
+  (typeof process !== "undefined" &&
+    (process.env.NEXT_PUBLIC_SUSD_ISSUER_LOCK_HASH || process.env.SUSD_ISSUER_LOCK_HASH)) ||
+  "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968"
+) as `0x${string}`;
 
 export const SUSD_TESTNET_TYPE_SCRIPT: SnakeCaseScript = {
   code_hash: XUDT_TESTNET_CODE_HASH,
