@@ -19,6 +19,8 @@ import type {
   MerchantBondRecord,
   MerchantCheckoutEvent,
   MicroCouponStreamEvent,
+  PortalAccountProfile,
+  PortalRole,
   ProtocolTreasuryLedger,
   SingleBondFundingResult,
   TradeOrder,
@@ -26,6 +28,11 @@ import type {
   XRayEvent,
   XRayEventType,
 } from "@silkrail/shared";
+
+export interface StoredPortalAccount extends PortalAccountProfile {
+  passwordHash: string;
+  passwordSalt: string;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, "..", "..", "data");
@@ -41,6 +48,7 @@ export interface PersistedState {
   processedEvmTxHashes: string[];
   treasury: ProtocolTreasuryLedger;
   xrayEvents: XRayEvent[];
+  accounts: StoredPortalAccount[];
 }
 
 function defaultTreasury(): ProtocolTreasuryLedger {
@@ -93,10 +101,23 @@ class TraceLogStore {
               }
             : defaultTreasury(),
           xrayEvents: raw.xrayEvents ?? [],
+          accounts: raw.accounts ?? [],
         };
       }
-    } catch {
-      // Fall back to clean state if state file is corrupted
+    } catch (err) {
+      // Preserve a forensic backup if the state file is corrupted instead of silently wiping it
+      try {
+        if (fs.existsSync(STATE_FILE)) {
+          const corruptBackup = `${STATE_FILE}.corrupt.${Date.now()}`;
+          fs.copyFileSync(STATE_FILE, corruptBackup);
+          console.error(
+            `[TraceLogStore] Corrupted state.json backed up to ${corruptBackup}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      } catch {
+        // Best-effort backup
+      }
     }
     return {
       trades: [],
@@ -108,12 +129,25 @@ class TraceLogStore {
       processedEvmTxHashes: [],
       treasury: defaultTreasury(),
       xrayEvents: [],
+      accounts: [],
     };
   }
 
   private save(): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, `${safeJsonStringify(this.state, 2)}\n`, "utf8");
+    const serialized = `${safeJsonStringify(this.state, 2)}\n`;
+    const tmpFile = `${STATE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, "utf8");
+    try {
+      fs.renameSync(tmpFile, STATE_FILE);
+    } catch {
+      fs.writeFileSync(STATE_FILE, serialized, "utf8");
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // Ignore temp cleanup error
+      }
+    }
   }
 
   getTrades(): TradeOrder[] {
@@ -292,6 +326,29 @@ class TraceLogStore {
     res.on("close", () => {
       this.sseClients.delete(res);
     });
+  }
+
+  getAccounts(role?: PortalRole): StoredPortalAccount[] {
+    if (!role) return this.state.accounts;
+    return this.state.accounts.filter((a) => a.role === role);
+  }
+
+  findAccountByEmail(email: string, role?: PortalRole): StoredPortalAccount | undefined {
+    const norm = email.trim().toLowerCase();
+    return this.state.accounts.find(
+      (a) => a.email.toLowerCase() === norm && (!role || a.role === role),
+    );
+  }
+
+  upsertAccount(account: StoredPortalAccount): StoredPortalAccount {
+    const idx = this.state.accounts.findIndex((a) => a.id === account.id);
+    if (idx >= 0) {
+      this.state.accounts[idx] = account;
+    } else {
+      this.state.accounts.unshift(account);
+    }
+    this.save();
+    return account;
   }
 }
 

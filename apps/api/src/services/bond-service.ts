@@ -238,6 +238,13 @@ export async function fundSingleBond(params: {
   if (!bond || !bond.isLiveTestnet) {
     throw new Error(`Live Testnet bond "${params.bondId}" not found.`);
   }
+  if (bond.status !== 1) {
+    const statusLabel = bond.status === 2 ? "repaid" : bond.status === 3 ? "defaulted" : "inactive";
+    throw new Error(`Bond ${bond.id} is already ${statusLabel} and can no longer be funded.`);
+  }
+  if (!Number.isFinite(params.amountUsdCents) || params.amountUsdCents <= 0) {
+    throw new Error("Funding amount must be a positive USD figure.");
+  }
   const remaining = Math.max(0, bond.principalUsdCents - (bond.fundedUsdCents ?? 0));
   if (remaining <= 0) {
     throw new Error(`Bond ${bond.id} is already 100% funded.`);

@@ -1,7 +1,7 @@
 /**
  * ARCHITECTURE:
  *   ROLE: Express router exposing 5-factor Stock-to-Cash credit score, MerchantBondCell issuance, single-bond funding, L1 repayment sync, and Pay-As-You-Sell repayments.
- *   CALLED BY: apps/api/src/index.ts (mounted at /api/bonds) and apps/web MerchantCreditBondTab / InvestorPoolMarketTab.
+ *   CALLED BY: apps/api/src/index.ts (mounted at /api/bonds) and apps/web Merchant Loans & Investor Bonds pages.
  *   CALLS: credit-engine.ts, bond-service.ts, repayment-streamer.ts, pool-allocator.ts, traceStore.
  *   ASSETS & STATE: Reads live trailing-90d CKB receipts, mints 68B MerchantBondCells + distinct BondShare xUDTs, updates L1 cells, and streams Fiber sUSD micro-coupons.
  *   SECURITY INVARIANT: Enforces verified receipt backing, anti-gaming covenants, and live CKB/Fiber proofs for all state transitions.
@@ -27,7 +27,9 @@ bondsRouter.get("/credit", async (req, res) => {
     const credit = await computeCreditScore(lockHash);
     res.json({ credit });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    const isValidation = /already fully repaid|positive number|valid number/i.test(msg);
+    res.status(isValidation ? 400 : 500).json({ error: msg });
   }
 });
 
@@ -49,9 +51,22 @@ bondsRouter.post("/issue", async (req, res) => {
       principalUsd?: number;
       couponBps?: number;
     };
-    const principalUsdCents =
-      body.principalUsdCents ??
-      (body.principalUsd ? Math.round(Number(body.principalUsd) * 100) : undefined);
+    let principalUsdCents: number | undefined;
+    if (body.principalUsdCents !== undefined) {
+      const n = Number(body.principalUsdCents);
+      if (!Number.isFinite(n) || n <= 0) {
+        res.status(400).json({ error: "principalUsdCents must be a positive number." });
+        return;
+      }
+      principalUsdCents = Math.round(n);
+    } else if (body.principalUsd !== undefined) {
+      const n = Number(body.principalUsd);
+      if (!Number.isFinite(n) || n <= 0) {
+        res.status(400).json({ error: "principalUsd must be a positive number." });
+        return;
+      }
+      principalUsdCents = Math.round(n * 100);
+    }
 
     const bond = await issueMerchantBond({
       merchantName: body.merchantName,
@@ -71,10 +86,17 @@ bondsRouter.post("/:id/fund", async (req, res) => {
       amountUsdCents?: number;
       investorAddress?: string;
     };
-    const amountUsdCents = Math.max(
-      10_000,
-      Math.round(body.amountUsdCents ?? (body.amountUsd ? Number(body.amountUsd) * 100 : 50_000)),
-    );
+    const rawAmountCents =
+      body.amountUsdCents !== undefined
+        ? Number(body.amountUsdCents)
+        : body.amountUsd !== undefined
+          ? Number(body.amountUsd) * 100
+          : 50_000;
+    if (!Number.isFinite(rawAmountCents) || rawAmountCents <= 0) {
+      res.status(400).json({ error: "Funding amount must be a valid positive USD number." });
+      return;
+    }
+    const amountUsdCents = Math.max(10_000, Math.round(rawAmountCents));
     const result = await fundSingleBond({
       bondId: req.params.id,
       amountUsdCents,
@@ -114,6 +136,8 @@ bondsRouter.post("/:id/repay-sale", async (req, res) => {
     });
     res.status(201).json({ coupon, treasury: traceStore.getTreasury() });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    const isValidation = /already fully repaid|positive number|valid number/i.test(msg);
+    res.status(isValidation ? 400 : 500).json({ error: msg });
   }
 });

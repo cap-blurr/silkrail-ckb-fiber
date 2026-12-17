@@ -1,10 +1,10 @@
 /**
  * ARCHITECTURE:
  *   ROLE: Express router driving Loop 2 Kenya (Fonbnk M-Pesa) & Nigeria (Qadi Bank) -> HK/Mainland China USD Settlement, Airwallex/Rail A/Rail B payouts, atomic refunds, and 145B Triple-Entry Receipts.
- *   CALLED BY: apps/api/src/index.ts (mounted at /api/trades) and apps/web ImporterCheckoutTab.
+ *   CALLED BY: apps/api/src/index.ts (mounted at /api/trades) and apps/web Merchant Pay-Supplier & Exporter Portal pages.
  *   CALLS: ai-invoice.ts (GLM-5.3-Flash), onramp-router.ts (Fonbnk/Qadi), fiber-orchestrator.ts, china-payout.ts (Airwallex + Simulator), ckb-receipt.ts, traceStore.
  *   ASSETS & STATE: Orchestrates proforma extraction -> SAFE 1039/0110 invoice -> local fiat quote -> Fiber Hold Lock -> HK CHATS / SWIFT OUR Payout -> Preimage (or cancel_invoice refund) -> 145B CKB Cell + FX margin treasury.
- *   SECURITY INVARIANT: Never reveals Hold preimage until HK->China payout returns SETTLED with matching 32B invoiceHash; automatically cancels & refunds Hold TLC on bank rejection.
+ *   SECURITY INVARIANT: Synchronously locks `settling` before any async operation across webhook/release/cancel; verifies live Fiber Hold & sealed preimage before firing any bank wire; preserves committed stages on transient errors so locked funds are never stranded.
  */
 
 import crypto from "node:crypto";
@@ -16,6 +16,7 @@ import {
   type CustomsExportCode,
   type PaymentCorridor,
   type TradeOrder,
+  type TradeStage,
 } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
 import {
@@ -32,6 +33,143 @@ import { buildCorridorWebhookPayload, createCorridorQuote } from "../services/on
 
 export const tradesRouter = Router();
 const settling = new Set<string>();
+
+const RESUMABLE_RELEASE_STAGES = new Set<TradeStage>([
+  "FIBER_HOLD_LOCKED",
+  "CHINA_PAYOUT_SETTLED",
+  "FIBER_PREIMAGE_REVEALED",
+]);
+
+const NON_DESTRUCTIVE_STAGES = new Set<TradeStage>([
+  "FIBER_HOLD_LOCKED",
+  "CHINA_PAYOUT_SETTLED",
+  "FIBER_PREIMAGE_REVEALED",
+  "CKB_RECEIPT_ANCHORED",
+  "CANCELLED_REFUNDED",
+]);
+
+/**
+ * Shared state-machine finalizer used by both handleOnrampWebhook and POST /:id/release-payout.
+ * Resumes idempotently from FIBER_HOLD_LOCKED, CHINA_PAYOUT_SETTLED, or FIBER_PREIMAGE_REVEALED
+ * without ever firing a duplicate bank payout or double-counting treasury/bond accounting.
+ */
+async function completeLockedTradePayout(
+  trade: TradeOrder,
+  opts: { simulateBankFailure: boolean },
+): Promise<{ refunded: boolean; reason?: string }> {
+  if (!trade.fiber) {
+    throw new Error("Trade has no active Fiber Hold Invoice.");
+  }
+
+  // Step 7: Hong Kong -> Mainland China USD Bank Payout (only if not yet settled)
+  if (trade.stage === "FIBER_HOLD_LOCKED") {
+    const { init: payoutInit, status: payoutStatus } = await executeHkChinaPayout({
+      tradeId: trade.id,
+      invoiceNumber: trade.invoice.invoiceNumber,
+      invoiceHash: trade.invoice.invoiceHash,
+      hsCode: trade.invoice.items[0]?.hsCode ?? "8517.13.00",
+      beneficiaryName: trade.supplierName,
+      bankRail: trade.bankRail,
+      customsExportCode: trade.customsExportCode ?? trade.invoice.customsExportCode,
+      accountNumber: trade.invoice.beneficiaryAccount,
+      swiftOrBankCode: trade.invoice.beneficiarySwift,
+      usdCents: BigInt(trade.usdCents),
+      fiberPaymentHash: trade.fiber.paymentHash,
+      simulateFailure: opts.simulateBankFailure,
+    });
+
+    trade.chinaPayout = {
+      adapter: payoutStatus.adapter,
+      payoutRef: payoutInit.payoutRef,
+      bankRail: trade.bankRail,
+      paymentMethod: payoutStatus.paymentMethod,
+      feeMode: payoutStatus.feeMode,
+      customsExportCode: payoutStatus.customsExportCode,
+      threeWayMatch: payoutStatus.threeWayMatch,
+      status: payoutStatus.status,
+      chatsReference: payoutStatus.chatsReference,
+      bankProofHash: payoutStatus.bankProofHash,
+      failureReason: payoutStatus.failureReason,
+      badge: payoutStatus.badge,
+    };
+
+    if (payoutStatus.status !== "SETTLED") {
+      await fiberOrchestrator.cancelHoldInvoice(trade.fiber.paymentHash, trade.invoice.invoiceHash);
+      trade.fiber.status = "Cancelled";
+      trade.stage = "CANCELLED_REFUNDED";
+      trade.lastError = undefined;
+      traceStore.upsertTrade(trade);
+      return {
+        refunded: true,
+        reason:
+          payoutStatus.failureReason ??
+          "China payout rejected; Fiber Hold Invoice atomically refunded.",
+      };
+    }
+
+    trade.stage = "CHINA_PAYOUT_SETTLED";
+    trade.lastError = undefined;
+    traceStore.upsertTrade(trade);
+  }
+
+  // Step 8: Bank confirmation triggers HK Desk preimage reveal -> atomic Fiber settlement
+  if (trade.stage === "CHINA_PAYOUT_SETTLED") {
+    const settled = await fiberOrchestrator.settleHoldInvoice(
+      trade.fiber.paymentHash,
+      trade.invoice.invoiceHash,
+    );
+    trade.fiber.preimage = settled.preimage;
+    trade.fiber.status = "Success";
+    trade.fiber.fee = settled.fee;
+    trade.stage = "FIBER_PREIMAGE_REVEALED";
+    trade.lastError = undefined;
+    traceStore.upsertTrade(trade);
+  }
+
+  // Step 9: Anchor immutable 145B TripleEntryReceiptCell on CKB Public Testnet + accounting
+  if (trade.stage === "FIBER_PREIMAGE_REVEALED") {
+    const receipt = await mintTripleEntryReceipt({
+      tradeId: trade.id,
+      merchantLockHash: trade.merchantLockHash,
+      supplierIdHash: trade.supplierIdHash,
+      invoiceHash: trade.invoice.invoiceHash,
+      paymentHash: trade.fiber.paymentHash,
+      usdCents: trade.usdCents,
+    });
+    trade.ckbReceipt = {
+      txHash: receipt.txHash,
+      explorerUrl: receipt.explorerUrl,
+      cellDataHex: receipt.cellDataHex,
+      settledAt: receipt.settledAt,
+      badge: "LIVE_TESTNET",
+    };
+    trade.stage = "CKB_RECEIPT_ANCHORED";
+    trade.lastError = undefined;
+
+    // Deduct earmarked bond credit if closed-loop working-capital disbursement was used
+    if (trade.fundedByBondId) {
+      const bond = traceStore.getLiveBond(trade.fundedByBondId);
+      if (bond && (bond.earmarkedSupplierCreditUsdCents ?? 0) > 0) {
+        bond.earmarkedSupplierCreditUsdCents = Math.max(
+          0,
+          (bond.earmarkedSupplierCreditUsdCents ?? 0) - trade.usdCents,
+        );
+        traceStore.upsertLiveBond(bond);
+      }
+    }
+
+    // Accrue SilkRail 1.25% cross-border settlement FX margin in Protocol Revenue Treasury
+    traceStore.recordTreasuryDelta({
+      fxSettlementMarginUsdCents:
+        trade.protocolFxFeeUsdCents ??
+        Math.round((trade.usdCents * WATERFALL_CONFIG.SETTLEMENT_FX_MARGIN_BPS) / 10_000),
+    });
+
+    traceStore.upsertTrade(trade);
+  }
+
+  return { refunded: false };
+}
 
 tradesRouter.get("/", (_req, res) => {
   res.json({ trades: traceStore.getTrades() });
@@ -89,15 +227,34 @@ tradesRouter.post("/", async (req, res) => {
 
     const corridor: PaymentCorridor = body.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
     const importerName =
-      body.importerName?.trim() ||
+      (typeof body.importerName === "string" ? body.importerName.trim() : "") ||
       (corridor === "NG_BANK" ? "Ikeja Computer Village Imports Ltd" : "Luthuli Tech Hub Ltd");
-    const supplierName = body.supplierName?.trim() || "Huaqiangbei Mobile HK Ltd";
-    const itemDescription = body.itemDescription?.trim() || "iPhone 16 Pro Max 256GB (Factory Sealed)";
-    const quantity = Math.max(1, Number(body.quantity ?? 10));
-    const usdCents = Math.max(
-      100,
-      Math.round(body.usdCents ?? (body.usdAmount ? Number(body.usdAmount) * 100 : 1_250_00)),
-    );
+    const supplierName =
+      (typeof body.supplierName === "string" ? body.supplierName.trim() : "") ||
+      "Huaqiangbei Mobile HK Ltd";
+    const itemDescription =
+      (typeof body.itemDescription === "string" ? body.itemDescription.trim() : "") ||
+      "iPhone 16 Pro Max 256GB (Factory Sealed)";
+
+    const parsedQty = body.quantity !== undefined ? Number(body.quantity) : 10;
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      res.status(400).json({ error: "Quantity must be a positive number." });
+      return;
+    }
+    const quantity = Math.max(1, Math.round(parsedQty));
+
+    const rawUsdCents =
+      body.usdCents !== undefined
+        ? Number(body.usdCents)
+        : body.usdAmount !== undefined
+          ? Number(body.usdAmount) * 100
+          : 1_250_00;
+    if (!Number.isFinite(rawUsdCents) || rawUsdCents < 100) {
+      res.status(400).json({ error: "Order total must be at least $1.00 USD." });
+      return;
+    }
+    const usdCents = Math.round(rawUsdCents);
+
     const bankRail: BankRail = body.bankRail || "HK_CHATS";
 
     // Closed-loop bond disbursement check: if funding via earmarked bond credit, validate available balance
@@ -110,7 +267,7 @@ tradesRouter.post("/", async (req, res) => {
       }
       if ((bond.earmarkedSupplierCreditUsdCents ?? 0) <= 0) {
         res.status(400).json({
-          error: `Bond ${bond.id} has $0 earmarked supplier credit remaining. Fund the bond in Tab 3 first.`,
+          error: `Bond ${bond.id} has $0 earmarked supplier credit remaining. Fund the bond in the Investor Portal (/investor/bonds) first.`,
         });
         return;
       }
@@ -253,6 +410,7 @@ async function handleOnrampWebhook(req: Request, res: Response) {
     }
     trade.qadi.webhookFulfilledAt = webhook.payload.fulfilledAt;
     trade.stage = "FIAT_COLLECTED_USDC_SETTLED";
+    trade.lastError = undefined;
     traceStore.upsertTrade(trade);
 
     // Step 5: HK Desk issues Fiber Hold Invoice (sha256 paymentHash; preimage sealed)
@@ -276,6 +434,7 @@ async function handleOnrampWebhook(req: Request, res: Response) {
       badge: "LIVE_TESTNET",
     };
     trade.stage = "FIBER_HOLD_LOCKED";
+    trade.lastError = undefined;
     traceStore.upsertTrade(trade);
 
     if (holdOnly) {
@@ -283,111 +442,26 @@ async function handleOnrampWebhook(req: Request, res: Response) {
       return;
     }
 
-    // Step 7: Hong Kong -> Mainland China USD Bank Payout (Airwallex Sandbox or Simulator; Rail A or Rail B OUR)
-    const { init: payoutInit, status: payoutStatus } = await executeHkChinaPayout({
-      tradeId: trade.id,
-      invoiceNumber: trade.invoice.invoiceNumber,
-      invoiceHash: trade.invoice.invoiceHash,
-      hsCode: trade.invoice.items[0]?.hsCode ?? "8517.13.00",
-      beneficiaryName: trade.supplierName,
-      bankRail: trade.bankRail,
-      customsExportCode: trade.customsExportCode ?? trade.invoice.customsExportCode,
-      accountNumber: trade.invoice.beneficiaryAccount,
-      swiftOrBankCode: trade.invoice.beneficiarySwift,
-      usdCents: BigInt(trade.usdCents),
-      fiberPaymentHash: hold.paymentHash,
-      simulateFailure: simulateBankFailure,
-    });
-
-    trade.chinaPayout = {
-      adapter: payoutStatus.adapter,
-      payoutRef: payoutInit.payoutRef,
-      bankRail: trade.bankRail,
-      paymentMethod: payoutStatus.paymentMethod,
-      feeMode: payoutStatus.feeMode,
-      customsExportCode: payoutStatus.customsExportCode,
-      threeWayMatch: payoutStatus.threeWayMatch,
-      status: payoutStatus.status,
-      chatsReference: payoutStatus.chatsReference,
-      bankProofHash: payoutStatus.bankProofHash,
-      failureReason: payoutStatus.failureReason,
-      badge: payoutStatus.badge,
-    };
-
-    if (payoutStatus.status !== "SETTLED") {
-      await fiberOrchestrator.cancelHoldInvoice(hold.paymentHash, trade.invoice.invoiceHash);
-      trade.fiber.status = "Cancelled";
-      trade.stage = "CANCELLED_REFUNDED";
-      traceStore.upsertTrade(trade);
+    const result = await completeLockedTradePayout(trade, { simulateBankFailure });
+    if (result.refunded) {
       res.json({
         trade,
         refunded: true,
-        reason: payoutStatus.failureReason ?? "China payout rejected; Fiber Hold Invoice atomically refunded.",
+        reason: result.reason,
         webhookSignature: webhook.signature,
       });
       return;
     }
 
-    trade.stage = "CHINA_PAYOUT_SETTLED";
-    traceStore.upsertTrade(trade);
-
-    // Step 8: Bank confirmation triggers HK Desk preimage reveal -> atomic Fiber settlement!
-    const settled = await fiberOrchestrator.settleHoldInvoice(
-      hold.paymentHash,
-      trade.invoice.invoiceHash,
-    );
-    trade.fiber.preimage = settled.preimage;
-    trade.fiber.status = "Success";
-    trade.fiber.fee = settled.fee;
-    trade.stage = "FIBER_PREIMAGE_REVEALED";
-    traceStore.upsertTrade(trade);
-
-    // Step 9: Anchor immutable 145B TripleEntryReceiptCell on CKB Public Testnet
-    const receipt = await mintTripleEntryReceipt({
-      tradeId: trade.id,
-      merchantLockHash: trade.merchantLockHash,
-      supplierIdHash: trade.supplierIdHash,
-      invoiceHash: trade.invoice.invoiceHash,
-      paymentHash: hold.paymentHash,
-      usdCents: trade.usdCents,
-    });
-    trade.ckbReceipt = {
-      txHash: receipt.txHash,
-      explorerUrl: receipt.explorerUrl,
-      cellDataHex: receipt.cellDataHex,
-      settledAt: receipt.settledAt,
-      badge: "LIVE_TESTNET",
-    };
-    trade.stage = "CKB_RECEIPT_ANCHORED";
-
-    // Deduct earmarked bond credit if closed-loop working-capital disbursement was used
-    if (trade.fundedByBondId) {
-      const bond = traceStore.getLiveBond(trade.fundedByBondId);
-      if (bond && (bond.earmarkedSupplierCreditUsdCents ?? 0) > 0) {
-        bond.earmarkedSupplierCreditUsdCents = Math.max(
-          0,
-          (bond.earmarkedSupplierCreditUsdCents ?? 0) - trade.usdCents,
-        );
-        traceStore.upsertLiveBond(bond);
-      }
-    }
-
-    // Accrue SilkRail 1.25% cross-border settlement FX margin in Protocol Revenue Treasury
-    traceStore.recordTreasuryDelta({
-      fxSettlementMarginUsdCents:
-        trade.protocolFxFeeUsdCents ??
-        Math.round((trade.usdCents * WATERFALL_CONFIG.SETTLEMENT_FX_MARGIN_BPS) / 10_000),
-    });
-
-    traceStore.upsertTrade(trade);
     res.json({ trade, webhookSignature: webhook.signature });
   } catch (err) {
-    trade.stage = "FAILED";
+    const message = err instanceof Error ? err.message : String(err);
+    trade.lastError = message;
+    if (!NON_DESTRUCTIVE_STAGES.has(trade.stage)) {
+      trade.stage = "FAILED";
+    }
     traceStore.upsertTrade(trade);
-    res.status(500).json({
-      error: err instanceof Error ? err.message : String(err),
-      trade,
-    });
+    res.status(500).json({ error: message, trade });
   } finally {
     settling.delete(trade.id);
   }
@@ -395,6 +469,84 @@ async function handleOnrampWebhook(req: Request, res: Response) {
 
 tradesRouter.post("/:id/onramp-webhook", handleOnrampWebhook);
 tradesRouter.post("/:id/qadi-webhook", handleOnrampWebhook);
+
+/**
+ * Exporter Dispatch & Release endpoint: takes a FIBER_HOLD_LOCKED (or interrupted
+ * CHINA_PAYOUT_SETTLED / FIBER_PREIMAGE_REVEALED) order, verifies live Fiber Hold & sealed
+ * preimage before executing HK->Mainland USD payout, reveals the Fiber preimage, and anchors
+ * the live 145B TripleEntryReceiptCell on CKB Public Testnet.
+ */
+tradesRouter.post("/:id/release-payout", async (req, res) => {
+  const trade = traceStore.getTrade(String(req.params.id));
+  if (!trade || !trade.fiber) {
+    res.status(404).json({ error: "Active Fiber Hold trade not found" });
+    return;
+  }
+  if (trade.stage === "CKB_RECEIPT_ANCHORED") {
+    res.json({ trade });
+    return;
+  }
+  if (settling.has(trade.id) || !RESUMABLE_RELEASE_STAGES.has(trade.stage)) {
+    res.status(409).json({
+      error: "Only an escrow-locked (FIBER_HOLD_LOCKED) or interrupted-payout trade can be released by the exporter.",
+      trade,
+    });
+    return;
+  }
+
+  // Acquire synchronous lock BEFORE any await to eliminate TOCTOU duplicate payout / cancel races
+  settling.add(trade.id);
+  try {
+    const { simulateBankFailure = false } = (req.body ?? {}) as {
+      simulateBankFailure?: boolean;
+    };
+
+    if (!simulateBankFailure) {
+      try {
+        await checkReceiptSigner(trade.merchantLockHash);
+      } catch (err) {
+        res.status(503).json({
+          error: err instanceof Error ? err.message : "Receipt signer unavailable",
+          trade,
+        });
+        return;
+      }
+
+      if (trade.stage === "FIBER_HOLD_LOCKED") {
+        try {
+          await fiberOrchestrator.verifyHoldInvoiceReady(trade.fiber.paymentHash);
+        } catch (err) {
+          res.status(409).json({
+            error:
+              err instanceof Error
+                ? err.message
+                : "Fiber Hold Invoice is no longer ready for settlement.",
+            trade,
+          });
+          return;
+        }
+      }
+    }
+
+    const result = await completeLockedTradePayout(trade, { simulateBankFailure });
+    if (result.refunded) {
+      res.json({ trade, refunded: true, reason: result.reason });
+      return;
+    }
+
+    res.json({ trade });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    trade.lastError = message;
+    if (!NON_DESTRUCTIVE_STAGES.has(trade.stage)) {
+      trade.stage = "FAILED";
+    }
+    traceStore.upsertTrade(trade);
+    res.status(500).json({ error: message, trade });
+  } finally {
+    settling.delete(trade.id);
+  }
+});
 
 /**
  * Failure-mode demo endpoint: cancels an Inflight Hold Invoice -> 100% atomic refund!
@@ -413,13 +565,19 @@ tradesRouter.post("/:id/cancel-hold", async (req, res) => {
     res.status(409).json({ error: "Only a held payment can be cancelled.", trade });
     return;
   }
+
+  // Acquire synchronous lock BEFORE await to block concurrent release-payout while cancelling
+  settling.add(trade.id);
   try {
     await fiberOrchestrator.cancelHoldInvoice(trade.fiber.paymentHash, trade.invoice.invoiceHash);
     trade.fiber.status = "Cancelled";
     trade.stage = "CANCELLED_REFUNDED";
+    trade.lastError = undefined;
     traceStore.upsertTrade(trade);
     res.json({ trade });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    settling.delete(trade.id);
   }
 });

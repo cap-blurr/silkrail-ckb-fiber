@@ -159,7 +159,19 @@ export class FiberOrchestrator {
     try {
       fs.mkdirSync(path.dirname(PREIMAGE_VAULT_FILE), { recursive: true });
       const obj = Object.fromEntries(this.preimageVault.entries());
-      fs.writeFileSync(PREIMAGE_VAULT_FILE, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
+      const content = `${JSON.stringify(obj, null, 2)}\n`;
+      const tmpFile = `${PREIMAGE_VAULT_FILE}.tmp`;
+      fs.writeFileSync(tmpFile, content, "utf8");
+      try {
+        fs.renameSync(tmpFile, PREIMAGE_VAULT_FILE);
+      } catch {
+        fs.writeFileSync(PREIMAGE_VAULT_FILE, content, "utf8");
+        try {
+          fs.unlinkSync(tmpFile);
+        } catch {
+          // Ignore cleanup failure
+        }
+      }
     } catch {
       // Best-effort persistence
     }
@@ -364,6 +376,24 @@ export class FiberOrchestrator {
     });
 
     return { status: "Inflight" };
+  }
+
+  /**
+   * Pre-flight check executed BEFORE firing any irreversible HK->China bank payout:
+   * verifies the HK Desk still holds the sealed preimage and live Fiber invoice in "Received" state.
+   */
+  async verifyHoldInvoiceReady(paymentHash: Hex32): Promise<void> {
+    if (!this.preimageVault.has(paymentHash)) {
+      throw new Error(
+        `Sealed Fiber preimage missing from HK Desk vault for paymentHash ${paymentHash.slice(0, 14)}...`,
+      );
+    }
+    const invoice = await this.hkDesk.getInvoice(paymentHash);
+    if (invoice.status !== "Received") {
+      throw new Error(
+        `HK Desk Fiber Hold Invoice is "${invoice.status}" (must be "Received" before releasing bank wire).`,
+      );
+    }
   }
 
   async settleHoldInvoice(

@@ -1,10 +1,10 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Typed browser API client + SSE stream URL helper connecting apps/web to apps/api (port 4000).
- *   CALLED BY: apps/web/src/app/page.tsx and all 4 UI components.
+ *   ROLE: Typed browser API client + SSE stream URL helper connecting all 4 SilkRail web surfaces to apps/api (port 4000).
+ *   CALLED BY: apps/web/src/context/SilkRailContext.tsx and merchant, exporter, investor portal components.
  *   CALLS: Express API REST + SSE endpoints at NEXT_PUBLIC_API_URL (default http://localhost:4000).
- *   ASSETS & STATE: Reads/mutates Loop 1 POS checkouts, Loop 2 GLM-5.3-Flash/HK-CN trades, Loop 4 5-factor credit, Loop 3 bonds/single-fundings/L1-sync/30-merchant pools, Protocol Treasury, and X-Ray telemetry.
- *   SECURITY INVARIANT: Never handles private keys in browser code; displays explicit LIVE_TESTNET vs SANDBOX_SIMULATED/FALLBACK badges.
+ *   ASSETS & STATE: Reads/mutates accounts, POS checkouts, AI proforma & HK/CN trades (including exporter release-payout), 5-factor credit, bonds/L1-sync/30-merchant pools, Protocol Treasury, and X-Ray telemetry.
+ *   SECURITY INVARIANT: Never handles private keys in browser code; preserves explicit LIVE_TESTNET vs SANDBOX_SIMULATED/FALLBACK badges from backend.
  */
 
 import type {
@@ -12,11 +12,14 @@ import type {
   BasketAllocationResult,
   CreditScoreBreakdown,
   CustomsExportCode,
+  DeployedScriptsManifest,
   MerchantBondRecord,
   MerchantCheckoutEvent,
   MicroCouponStreamEvent,
   PaymentCorridor,
   PoolTranche,
+  PortalAccountProfile,
+  PortalRole,
   ProformaExtractionResult,
   ProtocolTreasuryLedger,
   RouteNode,
@@ -30,17 +33,32 @@ export const API_URL = (
 ).replace(/\/+$/, "");
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   const res = await fetch(`${API_URL}${path}`, {
     method,
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: "no-store",
   });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `Request ${method} ${path} failed (${res.status})`);
+  const text = await res.text();
+  let data: (T & { error?: string }) | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as T & { error?: string };
+    } catch {
+      if (!res.ok) {
+        throw new Error(`Request ${method} ${path} failed (${res.status}): ${text.slice(0, 140)}`);
+      }
+      throw new Error(`Invalid JSON response from ${method} ${path}`);
+    }
   }
-  return data;
+  if (!res.ok) {
+    throw new Error(data?.error || `Request ${method} ${path} failed (${res.status})`);
+  }
+  return (data ?? ({} as T)) as T;
 }
 
 export interface ClusterHealth {
@@ -55,6 +73,14 @@ export interface ClusterHealth {
     { provider: string; currency: string; rail: string }
   >;
   deployedScriptsActive: boolean;
+  deployedScripts?: DeployedScriptsManifest | null;
+  wallets?: Array<{
+    role: string;
+    announcedName: string;
+    address: string;
+    lockHash: string;
+    rpcPort: number;
+  }>;
   treasury?: ProtocolTreasuryLedger;
   cluster: {
     symbol: string;
@@ -107,6 +133,45 @@ export interface PoolsResponse {
 
 export const api = {
   health: () => req<ClusterHealth>("GET", "/api/health"),
+
+  // Portal Accounts (Sign Up / Sign In / Demo)
+  getDemoAccounts: () =>
+    req<{ demoAccounts: Record<PortalRole, PortalAccountProfile> }>(
+      "GET",
+      "/api/accounts/demo",
+    ),
+  signupAccount: (payload: {
+    role: PortalRole;
+    displayName: string;
+    companyName?: string;
+    email: string;
+    password: string;
+    country?: string;
+    phone?: string;
+    taxId?: string;
+    bankRail?: BankRail;
+    beneficiaryAccount?: string;
+    beneficiarySwift?: string;
+    ckbAddress?: string;
+  }) =>
+    req<{ account: PortalAccountProfile; sessionToken: string }>(
+      "POST",
+      "/api/accounts/signup",
+      payload,
+    ),
+  signinAccount: (payload: {
+    role: PortalRole;
+    email?: string;
+    password?: string;
+    demo?: boolean;
+  }) =>
+    req<{ account: PortalAccountProfile; sessionToken: string }>(
+      "POST",
+      "/api/accounts/signin",
+      payload,
+    ),
+
+  // Loop 1: Retail Merchant Checkouts (Kenya M-Pesa)
   listCheckouts: () =>
     req<{ checkouts: MerchantCheckoutEvent[]; treasury: ProtocolTreasuryLedger }>(
       "GET",
@@ -127,6 +192,8 @@ export const api = {
       coupon?: MicroCouponStreamEvent;
       treasury: ProtocolTreasuryLedger;
     }>("POST", "/api/checkouts", payload),
+
+  // Loop 2: Supplier Settlement & Chinese Exporter Escrow/Payouts
   listTrades: () => req<{ trades: TradeOrder[] }>("GET", "/api/trades"),
   parseProforma: (payload: {
     proformaText?: string;
@@ -165,8 +232,16 @@ export const api = {
       body,
     );
   },
+  releasePayout: (tradeId: string, opts: { simulateBankFailure?: boolean } = {}) =>
+    req<{ trade: TradeOrder; refunded?: boolean; reason?: string }>(
+      "POST",
+      `/api/trades/${tradeId}/release-payout`,
+      opts,
+    ),
   cancelHold: (tradeId: string) =>
     req<{ trade: TradeOrder }>("POST", `/api/trades/${tradeId}/cancel-hold`, {}),
+
+  // Loop 3 & 4: Merchant Credit, Working-Capital Bonds & Investor Pools
   getCreditScore: () => req<{ credit: CreditScoreBreakdown }>("GET", "/api/bonds/credit"),
   listBonds: () =>
     req<{
@@ -223,6 +298,8 @@ export const api = {
       "/api/pools/allocate",
       payload,
     ),
+
+  // Live Protocol X-Ray SSE + History
   listXRayEvents: () => req<{ events: XRayEvent[] }>("GET", "/api/xray/events?limit=80"),
   xrayStreamUrl: () => `${API_URL}/api/xray/stream`,
 };

@@ -2,7 +2,7 @@
  * ARCHITECTURE:
  *   ROLE: Main Express ESM HTTP server booting SilkRail Closed-Loop Checkout, Trade, Credit, Pool, and Live Protocol X-Ray APIs on port 4000.
  *   CALLED BY: pnpm --dir apps/api run dev / start and scripts/e2e-smoke.ts.
- *   CALLS: env.ts, routes/{checkouts,trades,bonds,pools,xray}.ts, fiber-orchestrator.ts, ckb-env.ts, china-payout.ts, ai-invoice.ts, traceStore.
+ *   CALLS: env.ts, routes/{accounts,checkouts,trades,bonds,pools,xray}.ts, fiber-orchestrator.ts, ckb-env.ts, china-payout.ts, ai-invoice.ts, traceStore.
  *   ASSETS & STATE: Exposes REST + SSE endpoints bridging Loop 1 POS Checkout + EVM Relayer, Loop 2 GLM-5.3-Flash + Airwallex/HK-CN + Fiber Hold, Loop 3 Bonds/Pools + Waterfall Treasury, and Loop 4 5-Factor Credit.
  *   SECURITY INVARIANT: Loads root .env first via ./env.js before service singletons initialize; binds API & Fiber RPCs strictly on localhost; discloses live vs. sandbox adapter configuration transparently.
  */
@@ -16,6 +16,7 @@ import { getAirwallexConfig } from "./services/china-payout.js";
 import { loadDeployedScripts, loadPublicWallets } from "./services/ckb-env.js";
 import { fiberOrchestrator } from "./services/fiber-orchestrator.js";
 import { traceStore } from "./store/trace-log.js";
+import { accountsRouter } from "./routes/accounts.js";
 import { bondsRouter } from "./routes/bonds.js";
 import { checkoutsRouter } from "./routes/checkouts.js";
 import { poolsRouter } from "./routes/pools.js";
@@ -25,7 +26,28 @@ import { xrayRouter } from "./routes/xray.js";
 const app = express();
 const port = Number(process.env.API_PORT || 4000);
 
-app.use(cors());
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  (process.env.CORS_ORIGIN ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean),
+);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (
+        !origin ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+        EXTRA_ALLOWED_ORIGINS.has(origin)
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} not allowed by SilkRail CORS policy`));
+    },
+  }),
+);
 app.use(express.json({ limit: "8mb" }));
 
 app.get("/api/health", async (_req, res) => {
@@ -67,6 +89,7 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
+app.use("/api/accounts", accountsRouter);
 app.use("/api/checkouts", checkoutsRouter);
 app.use("/api/trades", tradesRouter);
 app.use("/api/bonds", bondsRouter);

@@ -1,23 +1,130 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #f8f7f4;
-  --bg-surface: #ffffff;
-  --ink-primary: #0f172a;
-  --ink-muted: #52606d;
-  --accent-emerald: #0b4f3e;
-  --accent-emerald-soft: #e6f4ef;
-  --accent-amber: #b45309;
-  --border-subtle: #e4e7ec;
+  --sr-obsidian: #020303;
+  --sr-slab: #060907;
+  --sr-elevated: #0b100d;
+  --sr-chalk: #f5f8f6;
+  --sr-muted: #b4c0b9;
+  --sr-dim: #92a099;
+  --sr-neon: #39ff14;
+  --sr-neon-mid: #2bff6e;
+  --sr-neon-core: #eafff0;
+  --sr-ink-on-neon: #021405;
+  --sr-rim: rgba(255, 255, 255, 0.10);
+  --sr-rim-top: rgba(255, 255, 255, 0.20);
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+  background-color: var(--sr-obsidian);
+  color: var(--sr-chalk);
 }
 
 body {
-  background-color: var(--bg-canvas);
-  color: var(--ink-primary);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: transparent;
+  color: var(--sr-chalk);
+  font-family: var(--font-ibm-plex), var(--font-noto-sc), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
-.font-mono-code {
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+@layer components {
+  .font-display {
+    font-family: var(--font-outfit), var(--font-noto-sc), system-ui, sans-serif;
+  }
+
+  .font-mono-code {
+    font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sr-panel {
+    background:
+      linear-gradient(142deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.008) 36%, rgba(0, 0, 0, 0) 68%),
+      rgba(6, 9, 7, 0.84);
+    border: 1px solid var(--sr-rim);
+    border-top-color: var(--sr-rim-top);
+    box-shadow:
+      0 20px 56px rgba(0, 0, 0, 0.72),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    backdrop-filter: blur(12px);
+  }
+
+  .sr-panel-calm {
+    background: rgba(7, 11, 9, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-top-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .sr-btn-neon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: var(--sr-neon);
+    color: var(--sr-ink-on-neon);
+    border: 1px solid var(--sr-neon-core);
+    font-weight: 600;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.68);
+    transition: transform 160ms ease, filter 160ms ease, opacity 160ms ease;
+  }
+
+  .sr-btn-neon:hover:not(:disabled) {
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+  }
+
+  .sr-btn-neon:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .sr-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--sr-chalk);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    font-weight: 500;
+    transition: border-color 160ms ease, background-color 160ms ease, opacity 160ms ease;
+  }
+
+  .sr-btn-ghost:hover:not(:disabled) {
+    border-color: rgba(57, 255, 20, 0.50);
+    background: rgba(57, 255, 20, 0.07);
+  }
+
+  .sr-btn-ghost:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .sr-input {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(3, 5, 4, 0.88);
+    color: var(--sr-chalk);
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .sr-input::placeholder {
+    color: #77867e;
+  }
+
+  .sr-input:focus {
+    outline: none;
+    border-color: rgba(57, 255, 20, 0.68);
+    background: rgba(4, 9, 6, 0.96);
+  }
+
+  .sr-input option {
+    background-color: #060907;
+    color: var(--sr-chalk);
+  }
 }

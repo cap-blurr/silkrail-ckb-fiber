@@ -1,7 +1,7 @@
 /**
  * ARCHITECTURE:
  *   ROLE: Express router exposing Loop 1 Merchant POS Checkout & 4-Step Fiat -> EVM USDC -> Fiber sUSD Ingress endpoints.
- *   CALLED BY: apps/api/src/index.ts (mounted at /api/checkouts) and apps/web ImporterCheckoutTab.
+ *   CALLED BY: apps/api/src/index.ts (mounted at /api/checkouts) and apps/web Merchant Portal dashboard.
  *   CALLS: checkout-service.ts (processMerchantCheckout), traceStore (getCheckouts, getTreasury).
  *   ASSETS & STATE: Executes live Fiber hub->merchant sUSD delivery, auto-deducts active bond sweeps, and returns waterfall + treasury totals.
  *   SECURITY INVARIANT: Validates positive amounts & corridor enum; stores only hashed buyer phone entropy identifiers.

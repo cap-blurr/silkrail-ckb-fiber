@@ -1,7 +1,7 @@
 /**
  * ARCHITECTURE:
  *   ROLE: Express router serving the 30+ Merchant Bond Pool Marketplace, Protocol Revenue Treasury, and Atomic Multi-Merchant Basket Allocator.
- *   CALLED BY: apps/api/src/index.ts (mounted at /api/pools) and apps/web InvestorPoolMarketTab.
+ *   CALLED BY: apps/api/src/index.ts (mounted at /api/pools) and apps/web Investor Portal pages.
  *   CALLS: pool-allocator.ts (getCuratedPoolsSummary, allocateDiversifiedBasket), traceStore.
  *   ASSETS & STATE: Returns Senior/Balanced/Junior tranches, <=5% concentration metrics, Protocol Treasury revenue, and mints distinct atomic Pool BondShare xUDT baskets.
  *   SECURITY INVARIANT: Validates tranche enum & positive USD allocation; zero shared-pool mutable CKB cell contention.
@@ -38,10 +38,17 @@ poolsRouter.post("/allocate", async (req, res) => {
     };
     const tranche: PoolTranche =
       body.tranche === "SENIOR" || body.tranche === "JUNIOR" ? body.tranche : "BALANCED";
-    const amountUsdCents = Math.max(
-      10_000,
-      Math.round(body.amountUsdCents ?? (body.amountUsd ? Number(body.amountUsd) * 100 : 50_000)),
-    );
+    const rawAmountCents =
+      body.amountUsdCents !== undefined
+        ? Number(body.amountUsdCents)
+        : body.amountUsd !== undefined
+          ? Number(body.amountUsd) * 100
+          : 50_000;
+    if (!Number.isFinite(rawAmountCents) || rawAmountCents <= 0) {
+      res.status(400).json({ error: "Allocation amount must be a valid positive USD number." });
+      return;
+    }
+    const amountUsdCents = Math.max(10_000, Math.round(rawAmountCents));
 
     const allocation = await allocateDiversifiedBasket({
       investorAddress: body.investorAddress,

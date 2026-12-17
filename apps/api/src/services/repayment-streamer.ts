@@ -30,21 +30,31 @@ export async function streamSaleRepayment(params: {
   const corridor: PaymentCorridor = params.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
   const cfg = CORRIDOR_CONFIG[corridor];
   const defaultLocalSale = corridor === "NG_BANK" ? 1_850_000 : 155_000;
-  const localSaleAmount = Math.max(
-    1_000,
-    params.localSaleAmount ?? params.retailSaleKes ?? defaultLocalSale,
-  );
+  const rawLocal = params.localSaleAmount ?? params.retailSaleKes ?? defaultLocalSale;
+  if (!Number.isFinite(rawLocal) || rawLocal <= 0) {
+    throw new Error("Retail sale amount must be a positive number.");
+  }
+  const localSaleAmount = Math.max(1_000, Math.round(rawLocal));
+  const rawSweep = params.sweepPct ?? WATERFALL_CONFIG.DEFAULT_SWEEP_PCT;
+  if (!Number.isFinite(rawSweep)) {
+    throw new Error("Sweep percentage must be a valid number.");
+  }
   const sweepPct = Math.min(
     WATERFALL_CONFIG.MAX_SWEEP_PCT,
-    Math.max(WATERFALL_CONFIG.MIN_SWEEP_PCT, params.sweepPct ?? WATERFALL_CONFIG.DEFAULT_SWEEP_PCT),
+    Math.max(WATERFALL_CONFIG.MIN_SWEEP_PCT, Math.round(rawSweep)),
   );
   const retailSaleUsdCents = Math.round((localSaleAmount / cfg.defaultFxRatePerUsd) * 100);
 
   const liveBonds = traceStore.getLiveBonds();
-  const targetBond =
-    (params.bondId ? liveBonds.find((b) => b.id === params.bondId) : traceStore.getActiveLiveBond()) ??
-    liveBonds[0] ??
-    null;
+  const targetBond = params.bondId
+    ? liveBonds.find((b) => b.id === params.bondId) ?? null
+    : traceStore.getActiveLiveBond() ?? null;
+
+  if (targetBond && (targetBond.status !== 1 || targetBond.repaidUsdCents >= targetBond.principalUsdCents)) {
+    throw new Error(
+      `Bond ${targetBond.id} is already fully repaid or inactive and cannot accept additional repayment sweeps.`,
+    );
+  }
 
   const waterfall = computeYieldWaterfall({
     grossSaleUsdCents: retailSaleUsdCents,

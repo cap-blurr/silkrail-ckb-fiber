@@ -282,6 +282,7 @@ export interface TradeOrder {
     settledAt: number;
     badge: VerificationBadge;
   };
+  lastError?: string;
 }
 
 export interface TripleEntryReceiptData {
@@ -484,6 +485,25 @@ export interface XRayEvent {
   paymentHash?: Hex32;
   invoiceHash?: Hex32;
   payload: Record<string, unknown>;
+}
+
+export type PortalRole = "merchant" | "exporter" | "investor";
+
+export interface PortalAccountProfile {
+  id: string;
+  role: PortalRole;
+  displayName: string;
+  companyName: string;
+  email: string;
+  country: string;
+  phone?: string;
+  taxId?: string;
+  bankRail?: BankRail;
+  beneficiaryAccount?: string;
+  beneficiarySwift?: string;
+  ckbAddress?: string;
+  isDemo?: boolean;
+  createdAt: string;
 }
 
 export interface DeployedScriptsManifest {
