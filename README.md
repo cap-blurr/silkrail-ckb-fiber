@@ -30,6 +30,7 @@
 
 - **Security:** Both Rust scripts pass **12/12 `ckb-testtool` tests** covering honest controls and `LusoCryptoLabs/ckb-script-pitfalls` exploit classes (`#01, #02, #03, #07, #17, #18, #20, #21, #22, #23`).
 - **Live vs. Sandbox:** All Fiber payments, Hold Invoices, and CKB L1 transactions run live on Testnet. External fiat/bank/LLM adapters (Fonbnk, Qadi, Airwallex, GLM-5.3-Flash) run live when API keys are set in `.env` and otherwise use explicitly badged sandbox adapters (see [`docs/WORKING_VS_SIMULATED.md`](./docs/WORKING_VS_SIMULATED.md)).
+- **Submission Media & Proofs:** Screenshots, market research visuals, diagrams, demo artifacts, and Testnet proof captures are hosted in [`media/`](./media/README.md) for CKBoost submission links.
 
 ---
 
@@ -72,5 +73,6 @@ pnpm smoke                                         # Full 13-step live Testnet E
 ├── packages/shared/   # Shared CKB/Fiber constants, deployed-scripts.json, 145B/68B binary codecs
 ├── scripts/           # Wallet bootstrap, sUSD minting, channel setup, E2E smoke & invariant suites
 ├── fiber-nodes/       # Fiber v0.10.1 configs (merchant, hub, hk-desk)
+├── media/             # Hackathon screenshots, market research visuals, demos & proof captures
 └── docs/              # Architecture diagram, live-vs-simulated matrix, codebase X-Ray
 ```
