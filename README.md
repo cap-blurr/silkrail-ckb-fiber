@@ -1,39 +1,76 @@
-# CKB Fiber Product Hackathon — War Room & Execution Playbook
+# SilkRail: Africa-China Trade Settlement & Merchant Credit on CKB + Fiber Network
 
-> **Hackathon:** *Show Me the Use Case: Fiber Network Product Hackathon*
-> **Prize Pool:** \$20,000 (\$6,500 1st Place + \$1,000 Best Team + BRI/MDI Ventures VC Advisory)
-> **Build Window:** **Dec 4 – Dec 18, 2026** (Target MVP in **4 Days: Dec 4 – Dec 7**)
-> **Hard Submission Deadline:** **Friday, December 18, 2026 at 23:59 UTC**
+> **Stack:** Nervos CKB (Rust `no_std` RISC-V Type-ID Scripts) · Fiber Network (`fnn v0.10.1`) · `@ckb-ccc/*` · Express ESM · Next.js 15
 
----
-
-## Playbook Navigation
-
-1. **[GRAVITY_BUILD_BLUEPRINT.md (Start Here in Antigravity IDE!)](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/GRAVITY_BUILD_BLUEPRINT.md)**
-   - Self-contained **Path A (Native Windows + `fnn v0.10.1`)** setup & end-to-end build contract with **mandatory phase-by-phase STOP gates**, `ARCHITECTURE:` file headers, living `docs/CODEBASE_XRAY.md`, and all 5 first-place upgrades baked in.
-2. **[Testnet CKB & RUSD Funding + Mind's-Eye System Map](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/docs/05-testnet-funding-and-minds-eye-map.md)**
-   - Exact faucet walkthrough (`faucet.nervos.org` for CKB + `testnet0815.stablepp.xyz/faucet` wallet flow for RUSD), end-to-end sequence diagram, and Top 8 judge Q&A answers.
-3. **[Hackathon Brief, Video Insights & Honest Evaluation](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/docs/01-hackathon-brief-and-project-evaluation.md)**
-   - Official CKBoost rules, all 9 judging criteria, all 8 mandatory deliverables, and prize breakdown.
-   - Full synthesis of all 3 official hackathon videos (BRI Ventures PMF/VC framing, Retric's CKB/UTXO architecture & toolchain, Fiber & Hosted LSP) + Nervos Talk threads (`USDI` sunsetting -> `RUSD`, `Twine` Hold Invoices, `CKBolt` atomic swaps, `v0.11.0-rc1`).
-   - Brutally honest 9-criteria evaluation of your importer-settlement + AI-invoicing + triple-entry + merchant-bond-pool proposal, fixing the 5 fatal risks.
-4. **[System Architecture, China USD Rails & CKB Bond Design](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/docs/02-system-architecture-and-china-rails.md)**
-   - End-to-end architecture connecting **Qadi Kenya (`ke-mpesa-rail-04`, `ke-bank-rail-01`)**, **Dual-Sided Treasury Liquidity Bridge**, **AI Commercial Invoicing**, **Fiber RUSD Hold Invoices**, **HK CHATS / LianLian + BVNK / XTransfer China supplier payouts**, **CKB Triple-Entry Receipt Cells**, and **UTXO-native 20–50 Merchant Bond Pools** + **Pay-As-You-Sell Fiber micro-repayments**.
-5. **[Solidity-to-CKB Developer & Security Handbook](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/docs/03-solidity-to-ckb-developer-guide.md)**
-   - Complete Solidity-to-CKB Rosetta Stone (Account Model vs. Cell Model, Script Groups, Capacity Rent, `Type ID`, `xUDT`).
-   - Rust `ckb-script-templates` guide + **all 24 `LusoCryptoLabs/ckb-script-pitfalls` bug classes** + 20-question pre-mainnet checklist.
-   - `@ckb-ccc/*` & `@ckb-ccc/fiber` cheat sheet with verified Testnet **RUSD Type Script**, channel reserves, public nodes, and Hold Invoice code.
-6. **[Windows Dev Setup & 14-Day Execution Plan](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/docs/04-windows-dev-setup-and-14day-execution-plan.md)**
-   - Audit of your machine (`Git`, `Node v24.13.0`, `pnpm 10.28.0`, `Docker Desktop`, `Python 3.14` installed; `Rust/Clang/OffCKB/fnn` setup paths for Native Windows + Docker OR WSL2 Ubuntu).
-   - Day 0 smoke test checklist, Day 1–4 MVP build sprint, and Days 5–14 security hardening, Nairobi importer validation, video demo, and CKBoost submission plan.
-7. **[AGENTS.md](file:///c:/Users/wwamb/OneDrive/Desktop/ckb_project/AGENTS.md)**
-   - Project coding & security rules for AI coding assistants working in this workspace.
+**SilkRail** converts African retail sales (Kenya M-Pesa / Nigeria Bank) into sub-250ms **Fiber Network** USD liquidity, settles Chinese factory orders via **multi-hop Fiber Hold Invoices**, anchors each trade as a **145B `TripleEntryReceiptCell`** on **CKB L1**, and underwrites **UTXO-native working-capital loans** that auto-repay from future sales.
 
 ---
 
-## Immediate Day 0 Actions (Confirmed & Remaining)
-- [x] **Registered on CKBoost Quest 1** (Telegram + Email)
-- [x] **Qadi Sandbox API Key** (`sk_test_...`) acquired
-- [x] **Path A Selected** (Native Windows + `fnn v0.10.1`)
-- [ ] **Feed `GRAVITY_BUILD_BLUEPRINT.md` into Antigravity IDE** to execute **Phase 0** (install Rust/Clang/`@offckb/cli`/`fnn v0.10.1` + init monorepo)
-- [ ] **Run Phase 1** to generate your 3 node `ckt1...` addresses, fund **Testnet CKB** (`https://faucet.nervos.org`) + **Testnet RUSD** (`https://testnet0815.stablepp.xyz/faucet`), and pass the `1 RUSD` Hold Invoice smoke test!
+## Architecture
+
+![SilkRail Closed-Loop Architecture](./docs/architecture.jpg)
+
+### Portals
+- **Merchant (`/merchant`):** M-Pesa POS counter, AI Proforma extraction (PDF / photo / CN-EN text), downloadable SAFE 1039/0110 PDF invoices, 5-factor credit score, and working-capital loan issuance.
+- **Exporter (`/exporter`):** Bilingual EN/中文 desk for locked Fiber Hold Invoices, Three-Way Match checks, bank payout release, and zero-gas refund testing.
+- **Investor (`/investor`):** Live single-bond funding and 30-merchant diversified pool allocation (`<= 5%` single-merchant cap).
+- **Protocol X-Ray:** Live SSE feed of Fiber RPC calls, Hold Invoice transitions, and CKB L1 transactions.
+
+---
+
+## CKB Testnet Deployments & Live Proofs
+
+| Component | Details | CKB Testnet Explorer |
+|---|---|---|
+| **`triple-entry-receipt-type`** | `30,320 B` · `Type ID` (`0x8a01fc09...`) | [`0x10a3bbcb...`](https://explorer.nervos.org/aggron/transaction/0x10a3bbcbe8b67fe78615dc9e4b85e7ccde6d164def66de56ebc31458ca669c19) |
+| **`merchant-bond-type`** | `24,864 B` · `Type ID` (`0xe87fafe2...`) | [`0x3e854494...`](https://explorer.nervos.org/aggron/transaction/0x3e854494e7f8f8a2789f5c0051e5685a37fcf07c5871ec0051120356d0c388db) |
+| **145B Receipt Mint** | Loop 2 settled trade anchor | [`0xe99f43a8...`](https://explorer.nervos.org/aggron/transaction/0xe99f43a8f4859a38b91ee0d72ed40ffce302c12710171b51890e517c42ce8336) |
+| **68B Bond + `BondShare` xUDT** | Loop 3 working-capital issuance | [`0x5cb96205...`](https://explorer.nervos.org/aggron/transaction/0x5cb96205fb7d2c1c529bc36df3d600f837dd7bb73d93d14b805f1ff6921b0042) |
+| **L1 `verify_update()` Sync** | Live on-chain bond repayment update | [`0xb0f9fd9a...`](https://explorer.nervos.org/aggron/transaction/0xb0f9fd9a3729a58cd9dfa6999be2e7f57b1955a04324772e7c532416e6d25fe0) |
+
+- **Security:** Both Rust scripts pass **12/12 `ckb-testtool` tests** covering honest controls and `LusoCryptoLabs/ckb-script-pitfalls` exploit classes (`#01, #02, #03, #07, #17, #18, #20, #21, #22, #23`).
+- **Live vs. Sandbox:** All Fiber payments, Hold Invoices, and CKB L1 transactions run live on Testnet. External fiat/bank/LLM adapters (Fonbnk, Qadi, Airwallex, GLM-5.3-Flash) run live when API keys are set in `.env` and otherwise use explicitly badged sandbox adapters (see [`docs/WORKING_VS_SIMULATED.md`](./docs/WORKING_VS_SIMULATED.md)).
+
+---
+
+## Quickstart
+
+**Requirements:** Node.js `>= 20`, pnpm `>= 10`, and Docker (or native `fnn v0.10.1` binaries).
+
+```bash
+# 1. Install dependencies
+pnpm install
+cp .env.example .env
+
+# 2. Start 3 Fiber nodes (merchant :8227, hub :8229, hk-desk :8231)
+pnpm fiber:up
+
+# 3. Generate wallets, fund Testnet CKB at https://faucet.nervos.org, mint sUSD & open channels
+pnpm --dir scripts run wallets:generate
+pnpm --dir scripts run usd:mint
+pnpm fiber:channels
+
+# 4. Run API (:4000) and Web (:3000)
+pnpm dev
+```
+
+### Verification Commands
+```bash
+cargo test --manifest-path contracts/Cargo.toml    # Rust CKB-VM contract tests (12/12)
+pnpm --dir scripts exec tsx verify-invariants.ts   # Binary codecs, waterfall & SAFE 1039/0110 invariants
+pnpm smoke                                         # Full 13-step live Testnet E2E suite
+```
+
+---
+
+## Repository Structure
+
+```text
+├── apps/api/          # Express ESM orchestrator (Fiber RPC, CKB CCC L1, AI invoice, credit, bonds, pools)
+├── apps/web/          # Next.js 15 app (Merchant, Exporter, Investor portals + Protocol X-Ray)
+├── contracts/         # Rust no_std RISC-V CKB-VM scripts + ckb-testtool exploit tests
+├── packages/shared/   # Shared CKB/Fiber constants, deployed-scripts.json, 145B/68B binary codecs
+├── scripts/           # Wallet bootstrap, sUSD minting, channel setup, E2E smoke & invariant suites
+├── fiber-nodes/       # Fiber v0.10.1 configs (merchant, hub, hk-desk)
+└── docs/              # Architecture diagram, live-vs-simulated matrix, codebase X-Ray
+```
