@@ -57,11 +57,15 @@ export const XUDT_TESTNET_CELL_DEP_TYPE_ID: SnakeCaseScript = {
   args: "0x44ec8b96663e06cc94c8c468a4d46d7d9af69eaf418f6390c9f11bb763dda0ae",
 } as const;
 
+// Minimal module-scoped ambient typing so packages/shared compiles without @types/node
+// while keeping literal `process.env.NEXT_PUBLIC_*` intact for Next.js static replacement.
+declare const process: { env?: Record<string, string | undefined> } | undefined;
+
 // SilkRail Testnet USD (sUSD) — official KnownScript.XUdt minted by hub lock_hash + 00000000 flags
 // Used on Testnet because Stable++ RUSD Testnet entered Recovery Mode / Faucet Error #26.
 export const SUSD_ISSUER_LOCK_HASH: `0x${string}` = (
   (typeof process !== "undefined" &&
-    (process.env.NEXT_PUBLIC_SUSD_ISSUER_LOCK_HASH || process.env.SUSD_ISSUER_LOCK_HASH)) ||
+    (process.env?.NEXT_PUBLIC_SUSD_ISSUER_LOCK_HASH || process.env?.SUSD_ISSUER_LOCK_HASH)) ||
   "0x7076eafab1d64e9296734a1f693bb2c6c24734befd663b105c86a3e07b6b9968"
 ) as `0x${string}`;
 
