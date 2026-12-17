@@ -198,6 +198,7 @@ export const api = {
   parseProforma: (payload: {
     proformaText?: string;
     imageDataUrl?: string;
+    pdfDataUrl?: string;
     corridor: PaymentCorridor;
   }) =>
     req<{ extraction: ProformaExtractionResult }>(

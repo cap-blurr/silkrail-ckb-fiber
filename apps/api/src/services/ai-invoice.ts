@@ -9,6 +9,7 @@
 
 import crypto from "node:crypto";
 import { ccc } from "@ckb-ccc/shell";
+import { extractText } from "unpdf";
 import {
   AI_MODEL_CONFIG,
   CORRIDOR_CONFIG,
@@ -28,7 +29,37 @@ import { traceStore } from "../store/trace-log.js";
 export interface ProformaIntakeInput {
   proformaText?: string;
   imageDataUrl?: string;
+  pdfDataUrl?: string;
   corridor?: PaymentCorridor;
+}
+
+const MAX_PDF_BYTES = 6 * 1024 * 1024; // 6 MB decoded cap (Express JSON limit is 8 MB)
+
+async function extractPdfTextFromDataUrl(pdfDataUrl: string): Promise<string> {
+  const match = /^data:application\/pdf(?:;[^,]*)?;base64,(.+)$/i.exec(pdfDataUrl.trim());
+  if (!match) {
+    throw new Error("Invalid PDF attachment format (expected base64 PDF data URL).");
+  }
+  const buf = Buffer.from(match[1], "base64");
+  if (buf.byteLength === 0 || buf.byteLength > MAX_PDF_BYTES) {
+    throw new Error("PDF attachment must be between 1 byte and 6 MB.");
+  }
+  if (buf.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new Error("Uploaded file is not a valid PDF document.");
+  }
+  const { text } = await extractText(new Uint8Array(buf), { mergePages: true });
+  const cleaned = (Array.isArray(text) ? text.join("\n") : String(text || ""))
+    .replace(/\u0000/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 8000);
+  if (cleaned.length < 10) {
+    throw new Error(
+      "No selectable text found in PDF (it may be a scanned image). Please upload a screenshot/photo of the invoice instead.",
+    );
+  }
+  return cleaned;
 }
 
 export interface InvoiceAttachment {
@@ -428,7 +459,10 @@ export async function extractProformaWithGlm(
   input: ProformaIntakeInput,
 ): Promise<ProformaExtractionResult> {
   const corridor: PaymentCorridor = input.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
-  const rawText = (input.proformaText ?? "").trim();
+  const hasPdf = Boolean(input.pdfDataUrl && input.pdfDataUrl.trim().length > 0);
+  const pdfText = hasPdf ? await extractPdfTextFromDataUrl(input.pdfDataUrl!) : "";
+  const userNotes = (input.proformaText ?? "").trim();
+  const rawText = [pdfText, userNotes].filter(Boolean).join("\n\n").trim();
   const hasImage = Boolean(input.imageDataUrl && input.imageDataUrl.startsWith("data:image/"));
   const { model } = getZaiConfig();
 

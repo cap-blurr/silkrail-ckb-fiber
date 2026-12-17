@@ -180,11 +180,13 @@ tradesRouter.post("/parse-proforma", async (req, res) => {
     const body = (req.body ?? {}) as {
       proformaText?: string;
       imageDataUrl?: string;
+      pdfDataUrl?: string;
       corridor?: PaymentCorridor;
     };
     const extraction = await extractProformaWithGlm({
       proformaText: body.proformaText,
       imageDataUrl: body.imageDataUrl,
+      pdfDataUrl: body.pdfDataUrl,
       corridor: body.corridor,
     });
     res.json({ extraction });

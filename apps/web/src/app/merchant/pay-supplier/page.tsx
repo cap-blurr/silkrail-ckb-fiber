@@ -63,6 +63,7 @@ export default function MerchantPaySupplierPage() {
 
   const [proformaText, setProformaText] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
+  const [pdfDataUrl, setPdfDataUrl] = useState<string | undefined>(undefined);
   const [attachmentName, setAttachmentName] = useState<string | null>(null);
   const [extraction, setExtraction] = useState<ProformaExtractionResult | null>(null);
 
@@ -132,14 +133,26 @@ export default function MerchantPaySupplierPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      setError("Attachment exceeds 5 MB limit. Please upload a smaller invoice image or .txt file.");
+      setError("Attachment exceeds 5 MB limit. Please upload a smaller PDF, invoice image, or .txt file.");
       return;
     }
     setError(null);
     setAttachmentName(file.name);
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setImageDataUrl(undefined);
+        setPdfDataUrl(String(reader.result));
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
     if (file.type.startsWith("image/")) {
       const reader = new FileReader();
-      reader.onload = () => setImageDataUrl(String(reader.result));
+      reader.onload = () => {
+        setPdfDataUrl(undefined);
+        setImageDataUrl(String(reader.result));
+      };
       reader.readAsDataURL(file);
       return;
     }
@@ -151,20 +164,24 @@ export default function MerchantPaySupplierPage() {
         .trim()
         .slice(0, 1200);
       setImageDataUrl(undefined);
+      setPdfDataUrl(undefined);
       if (text.length > 10) setProformaText(text);
     };
     reader.readAsText(file);
   }
 
-  async function handleExtract(overrideText?: string, clearImage = false) {
+  async function handleExtract(overrideText?: string, clearAttachment = false) {
     setError(null);
     setBusy("extract");
     try {
-      const textToSend = overrideText ?? (proformaText.trim() || SAMPLE_HK_PROFORMA);
-      if (!proformaText.trim() && (!imageDataUrl || clearImage)) setProformaText(textToSend);
+      const hasAttachment = !clearAttachment && Boolean(imageDataUrl || pdfDataUrl);
+      const textToSend =
+        overrideText ?? (proformaText.trim() || (hasAttachment ? "" : SAMPLE_HK_PROFORMA));
+      if (!proformaText.trim() && !hasAttachment) setProformaText(textToSend);
       const { extraction: res } = await api.parseProforma({
-        proformaText: textToSend,
-        imageDataUrl: clearImage ? undefined : imageDataUrl,
+        proformaText: textToSend || undefined,
+        imageDataUrl: clearAttachment ? undefined : imageDataUrl,
+        pdfDataUrl: clearAttachment ? undefined : pdfDataUrl,
         corridor: "KE_MPESA",
       });
       setExtraction(res);
@@ -291,6 +308,7 @@ export default function MerchantPaySupplierPage() {
                   type="button"
                   onClick={() => {
                     setImageDataUrl(undefined);
+                    setPdfDataUrl(undefined);
                     setAttachmentName(null);
                     setProformaText(SAMPLE_HK_PROFORMA);
                     void handleExtract(SAMPLE_HK_PROFORMA, true);
@@ -304,6 +322,7 @@ export default function MerchantPaySupplierPage() {
                   type="button"
                   onClick={() => {
                     setImageDataUrl(undefined);
+                    setPdfDataUrl(undefined);
                     setAttachmentName(null);
                     setProformaText(SAMPLE_MAINLAND_PROFORMA);
                     void handleExtract(SAMPLE_MAINLAND_PROFORMA, true);
@@ -319,17 +338,17 @@ export default function MerchantPaySupplierPage() {
               rows={2}
               value={proformaText}
               onChange={(e) => setProformaText(e.target.value)}
-              placeholder="Paste WeChat/WhatsApp proforma text (EN or 中文), or upload an invoice image…"
+              placeholder="Paste WeChat/WhatsApp proforma text (EN or 中文), or upload a PDF/image invoice…"
               className="sr-input mt-3 resize-none text-xs"
             />
 
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <label className="sr-btn-ghost cursor-pointer rounded-lg px-3 py-1.5 text-xs">
                 <ImagePlus className="h-3.5 w-3.5 text-[#39ff14]" />
-                <span>{attachmentName ?? "Attach Invoice Photo / TXT"}</span>
+                <span>{attachmentName ?? "Attach Invoice PDF / Photo / TXT"}</span>
                 <input
                   type="file"
-                  accept="image/*,.txt"
+                  accept="image/*,.pdf,application/pdf,.txt"
                   onChange={handleFileChange}
                   className="hidden"
                 />
