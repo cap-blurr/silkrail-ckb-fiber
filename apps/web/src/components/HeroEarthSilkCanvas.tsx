@@ -293,23 +293,23 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       return [x3, -y3, z2]; // Canvas Y points downward
     };
 
-    // Build 3-strand braided silk planetary ring samples for a given time
+    // Build 3-strand braided silk planetary ring samples matching BraidedSilkCanvas airy open-loop pitch
     const buildBraidedRing = (
       cx: number,
       cy: number,
       earthR: number,
       t: number,
     ): [RingSample[], RingSample[], RingSample[]] => {
-      const samples = 240;
-      const ringRadius = earthR * 1.62;
-      const braidRadialAmp = earthR * 0.088;
-      const braidVerticalAmp = earthR * 0.056;
-      const braidFreq = 12; // integer frequency for seamless 360-degree closure
-      const ringTiltX = 0.44; // ~25 deg planetary ring tilt
-      const ringRollZ = -0.26; // ~-15 deg diagonal sweep across Earth
-      const orbitSpin = t * 0.34;
-      const twistFlow = t * 0.95;
-      const fov = earthR * 5.8;
+      const samples = 270;
+      const ringRadius = earthR * 1.54;
+      const braidRadialAmp = earthR * 0.135;
+      const braidVerticalAmp = earthR * 0.064;
+      const braidFreq = 6; // Wide flowing open-loop pitch matching BraidedSilkCanvas below
+      const ringTiltX = 0.42; // ~24 deg planetary ring tilt
+      const ringRollZ = -0.22; // ~-12.5 deg graceful orbital sweep
+      const orbitSpin = t * 0.24;
+      const twistFlow = t * 0.62;
+      const fov = earthR * 5.6;
 
       const strands: [RingSample[], RingSample[], RingSample[]] = [[], [], []];
       const phases = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
@@ -369,18 +369,18 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       return strands;
     };
 
-    // Draw one borosilicate blown-glass neon-green silk tube run (matching OG BraidedSilkCanvas aesthetic)
+    // Exact 9-stroke hand-blown borosilicate glass shader matching BraidedSilkCanvas.tsx below
     const strokeBorosilicateRun = (
       pts: RingSample[],
       iStart: number,
       iEnd: number,
       baseTubeR: number,
-      alphaMult: number,
-      withBloom: boolean,
+      alphaScale: number,
+      feathered: boolean,
     ) => {
-      if (iEnd - iStart < 1) return;
+      if (iEnd - iStart < 2) return;
       const midPt = pts[Math.floor((iStart + iEnd) * 0.5)];
-      const tubeR = baseTubeR * (0.85 + 0.25 * (midPt?.scale ?? 1));
+      const tubeR = baseTubeR * (0.86 + 0.22 * (midPt?.scale ?? 1));
 
       const traceOffset = (offset: number) => {
         ctx.beginPath();
@@ -399,58 +399,74 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
         ctx.lineTo(pe.x + pe.nx * offset, pe.y + pe.ny * offset);
       };
 
-      const rgba = (r: number, g: number, b: number, a: number) =>
-        `rgba(${r},${g},${b},${(a * alphaMult).toFixed(3)})`;
+      const makeStyle = (r: number, gr: number, b: number, a: number) => {
+        const alpha = a * alphaScale;
+        if (!feathered) return `rgba(${r},${gr},${b},${alpha.toFixed(3)})`;
+        const pA = pts[iStart];
+        const pB = pts[iEnd];
+        const grad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
+        grad.addColorStop(0, `rgba(${r},${gr},${b},0)`);
+        grad.addColorStop(0.18, `rgba(${r},${gr},${b},${alpha.toFixed(3)})`);
+        grad.addColorStop(0.82, `rgba(${r},${gr},${b},${alpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${r},${gr},${b},0)`);
+        return grad;
+      };
 
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
-      // 1. Soft neon-green outer aura
-      if (withBloom) {
-        traceOffset(0);
-        ctx.strokeStyle = rgba(57, 255, 20, 0.14);
-        ctx.lineWidth = tubeR * 4.1;
-        ctx.stroke();
-
-        traceOffset(0);
-        ctx.strokeStyle = rgba(46, 240, 92, 0.24);
-        ctx.lineWidth = tubeR * 2.55;
-        ctx.stroke();
-      }
-
-      // 2. Dark obsidian glass tube base (creates crisp hollow crystal separation between strands)
+      // 1. Subtle outer borosilicate aura
       traceOffset(0);
-      ctx.strokeStyle = rgba(4, 22, 10, 0.92);
-      ctx.lineWidth = tubeR * 1.9;
+      ctx.strokeStyle = makeStyle(57, 255, 20, 0.14);
+      ctx.lineWidth = tubeR * 2.95;
       ctx.stroke();
 
-      // 3. Translucent glowing emerald tube body
+      // 2. Deep dark crystal tube casing (hollow optical glass look)
       traceOffset(0);
-      ctx.strokeStyle = rgba(34, 214, 78, 0.42);
-      ctx.lineWidth = tubeR * 1.48;
+      ctx.strokeStyle = makeStyle(4, 24, 11, 0.9);
+      ctx.lineWidth = tubeR * 1.88;
       ctx.stroke();
 
-      // 4. Upper specular glass rim (crisp luminous white-green filament)
-      traceOffset(-tubeR * 0.68);
-      ctx.strokeStyle = rgba(72, 255, 118, 0.85);
+      // 3. Subtle emerald interior refraction body
+      traceOffset(0);
+      ctx.strokeStyle = makeStyle(18, 92, 42, 0.34);
+      ctx.lineWidth = tubeR * 1.18;
+      ctx.stroke();
+
+      // 4. Upper neon-green glass rim wall
+      traceOffset(-tubeR * 0.72);
+      ctx.strokeStyle = makeStyle(68, 255, 115, 0.8);
       ctx.lineWidth = tubeR * 0.42;
       ctx.stroke();
 
-      traceOffset(-tubeR * 0.72);
-      ctx.strokeStyle = rgba(235, 255, 242, 0.96);
-      ctx.lineWidth = Math.max(0.8, tubeR * 0.18);
+      // 5. Upper crisp luminous white specular highlight filament
+      traceOffset(-tubeR * 0.74);
+      ctx.strokeStyle = makeStyle(232, 255, 240, 0.96);
+      ctx.lineWidth = Math.max(0.85, tubeR * 0.18);
       ctx.stroke();
 
-      // 5. Lower secondary refraction rim
-      traceOffset(tubeR * 0.7);
-      ctx.strokeStyle = rgba(42, 232, 86, 0.68);
-      ctx.lineWidth = tubeR * 0.32;
-      ctx.stroke();
-
+      // 6. Lower neon-green glass rim wall
       traceOffset(tubeR * 0.72);
-      ctx.strokeStyle = rgba(190, 255, 212, 0.58);
-      ctx.lineWidth = Math.max(0.6, tubeR * 0.12);
+      ctx.strokeStyle = makeStyle(42, 232, 86, 0.66);
+      ctx.lineWidth = tubeR * 0.36;
+      ctx.stroke();
+
+      // 7. Lower fine specular filament
+      traceOffset(tubeR * 0.75);
+      ctx.strokeStyle = makeStyle(192, 255, 214, 0.64);
+      ctx.lineWidth = Math.max(0.65, tubeR * 0.13);
+      ctx.stroke();
+
+      // 8 & 9. Twin fine inner glass refraction caustics (signature BraidedSilkCanvas detail)
+      traceOffset(-tubeR * 0.24);
+      ctx.strokeStyle = makeStyle(138, 255, 168, 0.28);
+      ctx.lineWidth = Math.max(0.75, tubeR * 0.1);
+      ctx.stroke();
+
+      traceOffset(tubeR * 0.22);
+      ctx.strokeStyle = makeStyle(86, 242, 128, 0.22);
+      ctx.lineWidth = Math.max(0.65, tubeR * 0.09);
       ctx.stroke();
 
       ctx.restore();
@@ -463,8 +479,8 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       baseTubeR: number,
       t: number,
     ) => {
-      const alphaMult = isFront ? 1.0 : 0.54;
-      const runs: Array<{ si: number; start: number; end: number; avgStrandZ: number }> = [];
+      const alphaMult = isFront ? 1.0 : 0.48;
+      const runs: Array<{ si: number; start: number; end: number }> = [];
 
       // Collect contiguous runs on the requested side of Earth
       for (let si = 0; si < 3; si++) {
@@ -479,19 +495,61 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
               start = i;
             }
           } else if (inRun) {
-            runs.push({ si, start, end: i - 1, avgStrandZ: 0 });
+            runs.push({ si, start, end: i - 1 });
             inRun = false;
           }
         }
-        if (inRun) runs.push({ si, start, end: pts.length - 1, avgStrandZ: 0 });
+        if (inRun) runs.push({ si, start, end: pts.length - 1 });
+      }
+
+      // Subtle ghosted translucent reflection echo underneath front braid (exact BraidedSilkCanvas touch)
+      if (isFront) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const r of runs) {
+          const pts = strands[r.si];
+          if (r.end - r.start < 2) continue;
+          const traceRefl = (offY: number, offN: number) => {
+            ctx.beginPath();
+            const p0 = pts[r.start];
+            ctx.moveTo(p0.x + p0.nx * offN, p0.y + offY + p0.ny * offN);
+            for (let i = r.start + 1; i < r.end; i++) {
+              const p = pts[i];
+              const q = pts[i + 1];
+              const px = p.x + p.nx * offN;
+              const py = p.y + offY + p.ny * offN;
+              const qx = q.x + q.nx * offN;
+              const qy = q.y + offY + q.ny * offN;
+              ctx.quadraticCurveTo(px, py, (px + qx) * 0.5, (py + qy) * 0.5);
+            }
+            const pe = pts[r.end];
+            ctx.lineTo(pe.x + pe.nx * offN, pe.y + offY + pe.ny * offN);
+          };
+          traceRefl(20, 0);
+          ctx.strokeStyle = "rgba(32, 185, 68, 0.08)";
+          ctx.lineWidth = baseTubeR * 1.85;
+          ctx.stroke();
+
+          traceRefl(20, -baseTubeR * 0.65);
+          ctx.strokeStyle = "rgba(135, 255, 165, 0.14)";
+          ctx.lineWidth = baseTubeR * 0.28;
+          ctx.stroke();
+
+          traceRefl(20, baseTubeR * 0.65);
+          ctx.strokeStyle = "rgba(72, 235, 112, 0.11)";
+          ctx.lineWidth = baseTubeR * 0.22;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // Base pass for all runs on this side
       for (const r of runs) {
-        strokeBorosilicateRun(strands[r.si], r.start, r.end, baseTubeR, alphaMult * 0.85, isFront);
+        strokeBorosilicateRun(strands[r.si], r.start, r.end, baseTubeR, alphaMult * 0.72, false);
       }
 
-      // Over-arch pass for strand-over-strand 3D braid weaving
+      // Feathered over-arch pass for crisp strand-over-strand 3D braid weaving
       const arches: Array<{ si: number; start: number; end: number; peakZ: number }> = [];
       for (const r of runs) {
         const pts = strands[r.si];
@@ -499,7 +557,7 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
         let aStart = r.start;
         let peakZ = -2;
         for (let i = r.start; i <= r.end; i++) {
-          if (pts[i].strandZ > -0.05) {
+          if (pts[i].strandZ > -0.04) {
             if (!inArch) {
               inArch = true;
               aStart = Math.max(r.start, i - 1);
@@ -522,31 +580,55 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
           a.end,
           baseTubeR * 1.03,
           alphaMult,
-          isFront,
+          true,
         );
       }
 
-      // Orbiting luminous neon settlement pulses racing along the braided ring
+      // Smooth directional comet pulses racing along the upper specular rim (matching BraidedSilkCanvas!)
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       const totalPts = strands[0].length - 1;
+      const tailLen = 22;
       for (let pIdx = 0; pIdx < 3; pIdx++) {
-        const progress = ((t * 0.22 + pIdx / 3) % 1 + 1) % 1;
-        const idx = Math.floor(progress * totalPts);
-        const pt = strands[pIdx][idx];
-        if (!pt) continue;
-        const onSide = isFront ? pt.z >= 0 : pt.z < 0;
+        const progress = ((t * 0.18 + pIdx / 3) % 1 + 1) % 1;
+        const iHead = Math.floor(progress * totalPts);
+        const iTail = Math.max(0, iHead - tailLen);
+        if (iHead - iTail < 3) continue;
+        const pts = strands[pIdx];
+        const pTail = pts[iTail];
+        const pHead = pts[iHead];
+        if (!pTail || !pHead) continue;
+        const onSide = isFront ? pHead.z >= 0 && pTail.z >= -8 : pHead.z < 0 && pTail.z < 8;
         if (!onSide) continue;
 
-        const pulseR = baseTubeR * (isFront ? 3.8 : 2.5);
-        const grad = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pulseR);
-        grad.addColorStop(0, `rgba(242, 255, 246, ${(0.95 * alphaMult).toFixed(2)})`);
-        grad.addColorStop(0.32, `rgba(57, 255, 20, ${(0.68 * alphaMult).toFixed(2)})`);
-        grad.addColorStop(1, "rgba(57, 255, 20, 0)");
-        ctx.fillStyle = grad;
+        const gOuter = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
+        gOuter.addColorStop(0, "rgba(57, 255, 20, 0)");
+        gOuter.addColorStop(0.55, `rgba(57, 255, 20, ${(0.24 * alphaMult).toFixed(3)})`);
+        gOuter.addColorStop(0.9, `rgba(130, 255, 162, ${(0.42 * alphaMult).toFixed(3)})`);
+        gOuter.addColorStop(1, "rgba(235, 255, 242, 0)");
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(pTail.x, pTail.y);
+        for (let i = iTail + 1; i <= iHead; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.strokeStyle = gOuter;
+        ctx.lineWidth = baseTubeR * 2.0;
+        ctx.stroke();
+
+        const gSpec = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
+        gSpec.addColorStop(0, "rgba(230, 255, 238, 0)");
+        gSpec.addColorStop(0.65, `rgba(180, 255, 202, ${(0.58 * alphaMult).toFixed(3)})`);
+        gSpec.addColorStop(0.92, `rgba(248, 255, 250, ${(0.92 * alphaMult).toFixed(3)})`);
+        gSpec.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.beginPath();
+        const off = -baseTubeR * 0.72;
+        ctx.moveTo(pTail.x + pTail.nx * off, pTail.y + pTail.ny * off);
+        for (let i = iTail + 1; i <= iHead; i++) {
+          ctx.lineTo(pts[i].x + pts[i].nx * off, pts[i].y + pts[i].ny * off);
+        }
+        ctx.strokeStyle = gSpec;
+        ctx.lineWidth = baseTubeR * 0.34;
+        ctx.stroke();
       }
       ctx.restore();
     };
@@ -557,9 +639,9 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       ctx.clearRect(0, 0, w, h);
 
       const cx = w * 0.5;
-      const cy = h * 0.48;
-      const earthR = Math.min(w * 0.26, h * 0.34, 148);
-      const baseTubeR = Math.max(3.6, earthR * 0.048);
+      const cy = h * 0.49;
+      const earthR = Math.min(w * 0.275, h * 0.37, 205);
+      const baseTubeR = Math.max(4.4, earthR * 0.036);
 
       // 0. Subtle starry-night cosmic aura & star flecks around the planet
       const aura = ctx.createRadialGradient(cx, cy, earthR * 0.3, cx, cy, earthR * 2.35);
@@ -877,7 +959,7 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
   return (
     <div
       ref={containerRef}
-      className="relative h-[340px] w-full select-none sm:h-[420px] lg:h-[460px]"
+      className="relative h-[400px] w-full select-none sm:h-[500px] lg:h-[580px]"
       aria-label={
         zh
           ? "丝路轨地球与旋转三股霓虹绿丝绸轨道环动画"
@@ -885,17 +967,6 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       }
     >
       <canvas ref={canvasRef} className="pointer-events-none block h-full w-full" />
-
-      {/* Minimal grounded orbital callouts (macro Africa <-> China positioning) */}
-      <div className="pointer-events-none absolute left-2 top-3 inline-flex items-center gap-1.5 rounded-full border border-[#39ff14]/30 bg-[#030705]/80 px-2.5 py-1 font-mono-code text-[11px] text-[#b4c0b9] backdrop-blur-sm">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#39ff14]" />
-        <span>{zh ? "三股编织丝路闭环" : "3-Strand Braided Trade Loop"}</span>
-      </div>
-      <div className="pointer-events-none absolute bottom-3 right-2 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#030705]/80 px-2.5 py-1 font-mono-code text-[11px] text-[#92a099] backdrop-blur-sm">
-        <span className="text-[#2bff6e]">Africa ↔ China</span>
-        <span>·</span>
-        <span>CKB + Fiber</span>
-      </div>
     </div>
   );
 }

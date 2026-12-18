@@ -130,49 +130,39 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Hero Section (Modular, clean, Africa–China macro positioning + Starry Black/Neon Earth & Braided Silk Rings) */}
-      <section className="mx-auto max-w-6xl px-5 pb-4 pt-10 sm:px-7 sm:pt-14">
-        <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-8">
-          <div className="lg:col-span-6">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#39ff14]/30 bg-[#39ff14]/10 px-3 py-1 font-mono-code text-xs text-[#2bff6e]">
+      {/* Hero Section — Globe-dominant centerpiece with minimal, razor-sharp Africa–China copy */}
+      <section className="mx-auto max-w-7xl px-5 pb-4 pt-4 sm:px-7 sm:pt-6">
+        <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12 lg:gap-4">
+          <div className="lg:col-span-4">
+            <div className="mb-3.5 inline-flex items-center gap-2 rounded-full border border-[#39ff14]/30 bg-[#39ff14]/10 px-3 py-1 font-mono-code text-[11px] text-[#2bff6e]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#39ff14]" />
-              <span>
-                {zh
-                  ? "AFRICA ↔ CHINA · 非中闭环贸易结算与营运资金"
-                  : "AFRICA ↔ CHINA · CLOSED-LOOP TRADE SETTLEMENT & WORKING CAPITAL"}
-              </span>
+              <span>{zh ? "AFRICA ↔ CHINA · CKB + FIBER" : "AFRICA ↔ CHINA · CKB + FIBER"}</span>
             </div>
-            <h1 className="font-display text-4xl font-medium leading-[1.04] tracking-tight text-[#f5f8f6] sm:text-5xl lg:text-[3.35rem]">
-              {zh
-                ? "面向非中贸易的合规美元直结与周转资金闭环。"
-                : "Direct USD settlement and working capital for Africa–China trade."}
+            <h1 className="font-display text-4xl font-medium leading-[1.03] tracking-tight text-[#f5f8f6] sm:text-5xl lg:text-[2.85rem]">
+              {zh ? "非中贸易直结与融资闭环。" : "Africa–China Trade, Settled & Funded."}
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-[#b4c0b9]">
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-[#b4c0b9] sm:text-base">
               {zh
-                ? "非洲商户凭真实零售流水解锁补货融资，中国出口工厂经香港直收合规美元电汇，短期债券投资人从每日收银自动回款。"
-                : "African merchants unlock restocking credit from verified daily sales, Chinese factories receive clean USD wires via Hong Kong, and short-term bondholders are repaid automatically at checkout."}
+                ? "清洁美元直达中国工厂，真实流水解锁非洲商户信贷。"
+                : "Clean USD for factories. Instant working capital for African merchants."}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <a href="#for-you" className="sr-btn-neon rounded-full px-5 py-2.5 text-sm">
-                <span>{zh ? "选择您的工作台" : "Choose your portal"}</span>
+                <span>{zh ? "选择工作台" : "Choose your portal"}</span>
                 <ArrowRight className="h-4 w-4" />
               </a>
               <button
                 type="button"
                 onClick={() => setXrayOpen(true)}
-                className="sr-btn-ghost rounded-full px-5 py-2.5 text-sm"
+                className="sr-btn-ghost rounded-full px-4 py-2.5 text-xs"
               >
-                <Activity className="h-4 w-4 text-[#39ff14]" />
-                <span>
-                  {zh
-                    ? `查看链上证明 (${xrayEvents.length})`
-                    : `Inspect Live Proofs (${xrayEvents.length})`}
-                </span>
+                <Activity className="h-3.5 w-3.5 text-[#39ff14]" />
+                <span>{zh ? `链上证明 (${xrayEvents.length})` : `Live Proofs (${xrayEvents.length})`}</span>
               </button>
             </div>
           </div>
 
-          <div className="lg:col-span-6">
+          <div className="lg:col-span-8">
             <HeroEarthSilkCanvas paused={paused} zh={zh} />
           </div>
         </div>
