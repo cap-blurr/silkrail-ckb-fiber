@@ -96,6 +96,7 @@ app.use("/api/bonds", bondsRouter);
 app.use("/api/pools", poolsRouter);
 app.use("/api/xray", xrayRouter);
 
-app.listen(port, "127.0.0.1", () => {
-  console.log(`SilkRail API Orchestrator listening on http://127.0.0.1:${port}`);
+const host = (process.env.API_HOST || "127.0.0.1").trim();
+app.listen(port, host, () => {
+  console.log(`SilkRail API Orchestrator listening on http://${host}:${port}`);
 });
