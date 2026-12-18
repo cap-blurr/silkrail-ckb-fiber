@@ -16,7 +16,7 @@ Central archive for SilkRail's hackathon screenshots, architecture diagrams, mar
 | [`media/screenshots/`](./screenshots/) | Live desktop captures across `/`, `/merchant`, `/exporter`, `/investor`, and Protocol X-Ray | `https://github.com/cap-blurr/silkrail-ckb-fiber/tree/main/media/screenshots` |
 | [`media/diagrams/`](./diagrams/) | Closed-loop architecture diagram and 2-hop Fiber Hold Invoice sequence diagram | `https://github.com/cap-blurr/silkrail-ckb-fiber/tree/main/media/diagrams` |
 | [`media/proofs/`](./proofs/) | CKB Testnet Explorer proofs, live 3-node Fiber `v0.10.1` verification log, and `ckb-testtool` 12/12 output | `https://github.com/cap-blurr/silkrail-ckb-fiber/tree/main/media/proofs` |
-| [`media/demos/`](./demos/) | Live production demo entry point and walkthrough video links | `https://github.com/cap-blurr/silkrail-ckb-fiber/tree/main/media/demos` |
+| [`media/demos/`](./demos/) | **Uploaded:** End-to-end narrated demo video ([`silkrail-demo.mp4`](./demos/silkrail-demo.mp4), `3m 51s`) & live prod links | `https://github.com/cap-blurr/silkrail-ckb-fiber/tree/main/media/demos` |
 
 ---
 
