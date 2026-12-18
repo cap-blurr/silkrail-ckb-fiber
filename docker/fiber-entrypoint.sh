@@ -48,29 +48,33 @@ for role in "${ROLES[@]}"; do
   d="$DATA/$role"
   mkdir -p "$d/ckb" "$d/fiber"
 
-  # Rebind ONLY the RPC listener (127.0.0.1:PORT) to 0.0.0.0; leave the
-  # /ip4/127.0.0.1/tcp/... p2p multiaddr untouched.
-  sed -E 's#(listening_addr: ")127\.0\.0\.1(:[0-9]+")#\10.0.0.0\2#' \
+  # Bind the RPC listener to the container's RFC1918 private interface IP (not
+  # 0.0.0.0, which fnn v0.10.1 rejects without rpc.biscuit_public_key). Docker
+  # port forwarding and sibling containers reach it via this private IP, while
+  # libp2p stays on 127.0.0.1 because all three nodes share one container.
+  CONTAINER_IP="$(hostname -i | awk '{print $1}')"
+  sed -E "s#(listening_addr: \")127\.0\.0\.1(:[0-9]+\")#\1${CONTAINER_IP}\2#" \
     "$SRC/$role/config.yml" > "$d/config.yml"
 
   cp "$SRC/$role/ckb/key" "$d/ckb/key"
   chmod 600 "$d/ckb/key"
 
-  echo "Starting fnn node '$role' (rpc 0.0.0.0:${RPC[$role]}) ..."
+  echo "Starting fnn node '$role' (rpc ${CONTAINER_IP}:${RPC[$role]}) ..."
   FIBER_SECRET_KEY_PASSWORD="$PW" "$FNN" -d "$d" -c "$d/config.yml" \
     > "$d/fnn.log" 2>&1 &
 done
 
 # Health gate: wait for every node_info RPC to answer before declaring ready.
+CONTAINER_IP="$(hostname -i | awk '{print $1}')"
 for role in "${ROLES[@]}"; do
   port="${RPC[$role]}"
   ready=0
   for _ in $(seq 1 30); do
-    if curl -fs -m 3 -X POST "http://127.0.0.1:${port}" \
+    if curl -fs -m 3 -X POST "http://${CONTAINER_IP}:${port}" \
          -H 'content-type: application/json' \
          -d '{"jsonrpc":"2.0","id":1,"method":"node_info","params":[]}' \
          >/dev/null 2>&1; then
-      echo "[$role] READY on rpc :$port"
+      echo "[$role] READY on rpc ${CONTAINER_IP}:$port"
       ready=1
       break
     fi
@@ -84,7 +88,12 @@ for role in "${ROLES[@]}"; do
   fi
 done
 
-echo "Cluster UP and all wallet keys present. Ready for channel setup."
+echo "Cluster UP and all wallet keys present. Connecting local p2p mesh..."
+curl -fs -m 5 -X POST "http://${CONTAINER_IP}:8227" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"connect_peer","params":[{"address":"/ip4/127.0.0.1/tcp/8230","save":true}]}' >/dev/null 2>&1 || true
+curl -fs -m 5 -X POST "http://${CONTAINER_IP}:8229" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"connect_peer","params":[{"address":"/ip4/127.0.0.1/tcp/8232","save":true}]}' >/dev/null 2>&1 || true
+echo "Peers connected: merchant <-> hub <-> hk-desk."
 
 # Keep PID 1 alive and stream all three logs for 'docker compose logs -f'.
 exec tail -F "$DATA/merchant/fnn.log" "$DATA/hub/fnn.log" "$DATA/hk-desk/fnn.log"

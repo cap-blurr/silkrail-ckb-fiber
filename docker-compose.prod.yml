@@ -31,16 +31,8 @@ services:
     healthcheck:
       test:
         [
-          "CMD",
-          "curl",
-          "-fs",
-          "-X",
-          "POST",
-          "http://127.0.0.1:8231",
-          "-H",
-          "content-type: application/json",
-          "-d",
-          "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_info\",\"params\":[]}",
+          "CMD-SHELL",
+          "IP=$$(hostname -i | awk '{print $$1}'); curl -fs -X POST http://$${IP}:8231 -H 'content-type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"node_info\",\"params\":[]}'",
         ]
       interval: 15s
       timeout: 5s
