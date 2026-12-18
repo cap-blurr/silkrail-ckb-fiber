@@ -249,6 +249,9 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
     let h = 0;
     let dpr = 1;
     let rafId = 0;
+    let lastElapsed = 0.6;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isStatic = paused || reducedMotion;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
@@ -257,11 +260,10 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
+      if (isStatic) {
+        renderFrame(lastElapsed);
+      }
     };
-
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(container);
 
     // 3D rotation helper: rotate around Y (spin), then X (axial tilt), then Z (orbital roll)
     const projectPoint3D = (
@@ -847,9 +849,12 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
       ctx.restore();
     };
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (paused || reducedMotion) {
-      renderFrame(0.6);
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(container);
+
+    if (isStatic) {
+      renderFrame(lastElapsed);
       return () => {
         ro.disconnect();
       };
@@ -857,8 +862,8 @@ export function HeroEarthSilkCanvas({ paused = false, zh = false }: Props) {
 
     const tStart = performance.now();
     const tick = (now: number) => {
-      const elapsed = (now - tStart) * 0.001;
-      renderFrame(elapsed);
+      lastElapsed = (now - tStart) * 0.001;
+      renderFrame(lastElapsed);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
