@@ -1,724 +1,496 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Merchant Pay-Supplier flow (/merchant/pay-supplier) pairing GLM-5.3-Flash proforma parsing with Kenya M-Pesa -> Fiber Hold Escrow -> Hong Kong/China USD settlement & 145B CKB receipts.
+ *   ROLE: Minimalist AI-First Merchant Pay-Supplier flow (/merchant/pay-supplier): attach supplier invoice -> OpenRouter GLM 5.3 Flash auto-fills all details -> choose Wallet sUSD / Loan / Hybrid -> settle with animated success & failure flows (zero manual rail selection).
  *   CALLED BY: Next.js App Router at /merchant/pay-supplier inside merchant/layout.tsx.
  *   CALLS: apps/web/src/lib/api.ts (parseProforma, createTrade, triggerOnrampWebhook, cancelHold), downloadCommercialInvoice, SilkRailContext.
- *   ASSETS & STATE: Supports locking Fiber Hold escrow for exporter release (/exporter), instant E2E settlement, earmarked loan disbursement, and zero-gas atomic bank-failure refund proofs.
- *   SECURITY INVARIANT: Locked to KE_MPESA corridor; enforces checkoutRouteIssue liquidity guard before initiating multi-hop Fiber Hold settlement.
+ *   ASSETS & STATE: Eliminates complex form bloat & rail dropdown; executes live Fiber Hold Escrow + Airwallex HK/CN USD payout + 145B CKB receipt anchoring.
+ *   SECURITY INVARIANT: SilkRail automatically selects optimal settlement rail; supports zero-gas atomic Fiber refund on bank failure.
  */
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
+  AlertCircle,
   ArrowUpRight,
+  Banknote,
   CheckCircle2,
   Download,
   ExternalLink,
-  ImagePlus,
+  FileUp,
+  Layers,
   Loader2,
   Lock,
   RotateCcw,
   Sparkles,
+  Wallet,
 } from "lucide-react";
 import {
-  checkoutRouteIssue,
-  type BankRail,
-  type CustomsExportCode,
   type ProformaExtractionResult,
+  type SupplierFundingMode,
   type TradeOrder,
 } from "@silkrail/shared";
 import { useSilkRail } from "../../../context/SilkRailContext";
 import { api } from "../../../lib/api";
 import { downloadCommercialInvoice } from "../../../lib/invoice-download";
 
-const SAMPLE_HK_PROFORMA =
-  "供应商/Supplier: Huaqiangbei Mobile HK Ltd\n20台 iPhone 16 Pro Max 256GB 港版/HK Dual-SIM (Factory Sealed) FOB 深圳\nTotal: USD 16,800\nPayout: XTransfer USD · Account: XT-USD-880291402 · SWIFT: DHBKHKHHXXX";
-
-const SAMPLE_MAINLAND_PROFORMA =
-  "供应商/Supplier: Shenzhen BYD Solar OEM Co., Ltd\n30套 5kW Hybrid Solar Inverter (LiFePO4 Ready) FOB 深圳 0110 General Trade\nTotal: US$ 19,500\nPayout: Mainland Corporate USD 外汇账户 SWIFT OUR · Account: CN-FX-44201001040088192 · SWIFT: BKCHCNBJ45A";
-
-function completedStageIndex(trade: TradeOrder): number {
-  switch (trade.stage) {
-    case "FIAT_COLLECTED_USDC_SETTLED":
-    case "KES_COLLECTED_USDC_SETTLED":
-      return 0;
-    case "FIBER_HOLD_LOCKED":
-      return 1;
-    case "CHINA_PAYOUT_SETTLED":
-    case "FIBER_PREIMAGE_REVEALED":
-      return 2;
-    case "CKB_RECEIPT_ANCHORED":
-      return 3;
-    default:
-      return -1;
-  }
-}
+const SAMPLE_PROFORMA_TEXT =
+  "供应商/Supplier: Huaqiangbei Mobile HK Ltd\n15台 iPhone 16 Pro Max 256GB 港版 (Factory Sealed) FOB 深圳\nTotal: USD 12,500\nAccount: XT-USD-880291402 · SWIFT: DHBKHKHHXXX";
 
 export default function MerchantPaySupplierPage() {
-  const { lang, sessions, health, trades, liveBonds, refreshAll } = useSilkRail();
+  const { lang, sessions, credit, health, liveBonds, refreshAll } = useSilkRail();
   const zh = lang === "zh";
 
-  const [proformaText, setProformaText] = useState("");
-  const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
-  const [pdfDataUrl, setPdfDataUrl] = useState<string | undefined>(undefined);
   const [attachmentName, setAttachmentName] = useState<string | null>(null);
   const [extraction, setExtraction] = useState<ProformaExtractionResult | null>(null);
+  const [fundingMode, setFundingMode] = useState<SupplierFundingMode>("WALLET_ONLY");
+  const [hybridWalletPct, setHybridWalletPct] = useState(50);
 
-  const [importerName, setImporterName] = useState(
-    sessions.merchant?.companyName || "Luthuli Tech Hub Ltd",
-  );
-  const [importerTaxId, setImporterTaxId] = useState(sessions.merchant?.taxId || "P051948271K");
-  const [supplierName, setSupplierName] = useState("Huaqiangbei Mobile HK Ltd");
-  const [itemDescription, setItemDescription] = useState("iPhone 16 Pro Max 256GB (Factory Sealed)");
-  const [quantity, setQuantity] = useState(15);
-  const [usdAmount, setUsdAmount] = useState(12500);
-  const [hsCodeOverride, setHsCodeOverride] = useState("");
-  const [incoterms, setIncoterms] = useState<
-    "FOB Shenzhen" | "CIF Mombasa" | "CIF Lagos" | "EXW Hong Kong"
-  >("FOB Shenzhen");
-  const [customsExportCode, setCustomsExportCode] = useState<CustomsExportCode | undefined>(
-    undefined,
-  );
-  const [bankRail, setBankRail] = useState<BankRail>("HK_CHATS");
-  const [beneficiaryAccount, setBeneficiaryAccount] = useState("XT-USD-880291402");
-  const [beneficiarySwift, setBeneficiarySwift] = useState("DHBKHKHHXXX");
-  const [fundedByBondId, setFundedByBondId] = useState("");
-
-  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [settledTrade, setSettledTrade] = useState<TradeOrder | null>(null);
+  const [failedState, setFailedState] = useState<{ reason: string; refunded?: boolean } | null>(null);
+  const [busy, setBusy] = useState<"extract" | "pay" | "hold" | "fail" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const defaultKenyaTrade =
-    trades.find((t) => (t.corridor ?? "KE_MPESA") === "KE_MPESA") ?? trades[0] ?? null;
-  const activeTrade =
-    (selectedTradeId ? trades.find((t) => t.id === selectedTradeId) : null) ?? defaultKenyaTrade;
-  const earmarkedBonds = liveBonds.filter((b) => (b.earmarkedSupplierCreditUsdCents ?? 0) > 0);
-  const routeIssue =
-    health && activeTrade
-      ? checkoutRouteIssue(health.cluster.nodes, activeTrade.fiberScaleSUsd)
-      : null;
+  const merchantNode = health?.cluster.nodes.find((n) => n.role === "merchant");
+  const maxLoanUsd = credit ? Math.floor(credit.maxBondCapUsdCents / 100) : 0;
+  const earmarkedBond = liveBonds.find((b) => (b.earmarkedSupplierCreditUsdCents ?? 0) > 0);
 
-  // Clear stale bond selection if its earmarked credit drops to $0 after settlement
-  useEffect(() => {
-    if (fundedByBondId && !earmarkedBonds.some((b) => b.id === fundedByBondId)) {
-      setFundedByBondId("");
-    }
-  }, [fundedByBondId, earmarkedBonds]);
+  const orderTotalUsd = extraction ? extraction.usdCents / 100 : 0;
+  const hybridSplit = useMemo(() => {
+    const walletUsd = Number(((orderTotalUsd * hybridWalletPct) / 100).toFixed(2));
+    const loanUsd = Number(Math.max(0, orderTotalUsd - walletUsd).toFixed(2));
+    return { walletUsd, loanUsd };
+  }, [orderTotalUsd, hybridWalletPct]);
 
-  function handleBankRailChange(nextRail: BankRail) {
-    setBankRail(nextRail);
-    if (nextRail === "CN_SWIFT_OUR") {
-      setCustomsExportCode("0110");
-      if (beneficiaryAccount === "XT-USD-880291402") {
-        setBeneficiaryAccount("CN-FX-44201001040088192");
-      }
-      if (beneficiarySwift === "DHBKHKHHXXX") {
-        setBeneficiarySwift("BKCHCNBJ45A");
-      }
-    } else {
-      setCustomsExportCode("1039");
-      if (beneficiaryAccount === "CN-FX-44201001040088192") {
-        setBeneficiaryAccount("XT-USD-880291402");
-      }
-      if (beneficiarySwift === "BKCHCNBJ45A") {
-        setBeneficiarySwift("DHBKHKHHXXX");
-      }
+  async function runExtraction(payload: {
+    proformaText?: string;
+    imageDataUrl?: string;
+    pdfDataUrl?: string;
+  }) {
+    setError(null);
+    setSettledTrade(null);
+    setFailedState(null);
+    setBusy("extract");
+    try {
+      const { extraction: res } = await api.parseProforma({
+        ...payload,
+        corridor: "KE_MPESA",
+      });
+      setExtraction(res);
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
     }
   }
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      setError("Attachment exceeds 5 MB limit. Please upload a smaller PDF, invoice image, or .txt file.");
+      setError("File exceeds 5 MB limit.");
       return;
     }
-    setError(null);
     setAttachmentName(file.name);
     if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
       const reader = new FileReader();
-      reader.onload = () => {
-        setImageDataUrl(undefined);
-        setPdfDataUrl(String(reader.result));
-      };
+      reader.onload = () => void runExtraction({ pdfDataUrl: String(reader.result) });
       reader.readAsDataURL(file);
       return;
     }
     if (file.type.startsWith("image/")) {
       const reader = new FileReader();
-      reader.onload = () => {
-        setPdfDataUrl(undefined);
-        setImageDataUrl(String(reader.result));
-      };
+      reader.onload = () => void runExtraction({ imageDataUrl: String(reader.result) });
       reader.readAsDataURL(file);
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || "")
-        .replace(/[^\x20-\x7E\u4e00-\u9fff\n]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 1200);
-      setImageDataUrl(undefined);
-      setPdfDataUrl(undefined);
-      if (text.length > 10) setProformaText(text);
-    };
+    reader.onload = () => void runExtraction({ proformaText: String(reader.result || "").slice(0, 1800) });
     reader.readAsText(file);
   }
 
-  async function handleExtract(overrideText?: string, clearAttachment = false) {
+  async function handleExecutePayment(opts: { holdOnly?: boolean; simulateBankFailure?: boolean } = {}) {
+    if (!extraction) return;
     setError(null);
-    setBusy("extract");
-    try {
-      const hasAttachment = !clearAttachment && Boolean(imageDataUrl || pdfDataUrl);
-      const textToSend =
-        overrideText ?? (proformaText.trim() || (hasAttachment ? "" : SAMPLE_HK_PROFORMA));
-      if (!proformaText.trim() && !hasAttachment) setProformaText(textToSend);
-      const { extraction: res } = await api.parseProforma({
-        proformaText: textToSend || undefined,
-        imageDataUrl: clearAttachment ? undefined : imageDataUrl,
-        pdfDataUrl: clearAttachment ? undefined : pdfDataUrl,
-        corridor: "KE_MPESA",
-      });
-      setExtraction(res);
-      setSupplierName(res.supplierName);
-      setItemDescription(res.itemDescription);
-      setQuantity(res.quantity);
-      setUsdAmount(Number((res.usdCents / 100).toFixed(2)));
-      setHsCodeOverride(res.hsCode);
-      setIncoterms(res.incoterms);
-      setCustomsExportCode(res.customsExportCode);
-      setBankRail(res.bankRail);
-      if (res.beneficiaryAccount) setBeneficiaryAccount(res.beneficiaryAccount);
-      if (res.beneficiarySwift) setBeneficiarySwift(res.beneficiarySwift);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }
+    setSettledTrade(null);
+    setFailedState(null);
 
-  async function handleCreateQuote(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (!Number.isFinite(usdAmount) || usdAmount < 10) {
-      setError("Order total must be at least $10.00 USD.");
+    const neededLoan =
+      fundingMode === "LOAN_ONLY"
+        ? orderTotalUsd
+        : fundingMode === "HYBRID"
+          ? hybridSplit.loanUsd
+          : 0;
+    if (neededLoan > 0 && maxLoanUsd > 0 && neededLoan > maxLoanUsd) {
+      setFailedState({
+        reason: `Requested loan portion ($${neededLoan.toLocaleString()}) exceeds your approved credit limit ($${maxLoanUsd.toLocaleString()}). Adjust the Hybrid slider or use sUSD Wallet.`,
+      });
       return;
     }
-    if (!Number.isFinite(quantity) || quantity < 1) {
-      setError("Quantity must be at least 1.");
-      return;
-    }
-    setBusy("quote");
+
+    setBusy(opts.simulateBankFailure ? "fail" : opts.holdOnly ? "hold" : "pay");
     try {
-      const { trade } = await api.createTrade({
+      const { trade: created } = await api.createTrade({
         corridor: "KE_MPESA",
-        importerName,
-        importerTaxId,
-        supplierName,
-        itemDescription,
-        quantity: Math.round(quantity),
-        usdAmount,
-        hsCodeOverride: hsCodeOverride || undefined,
-        incoterms,
-        bankRail,
-        customsExportCode,
-        beneficiaryAccount: beneficiaryAccount || undefined,
-        beneficiarySwift: beneficiarySwift || undefined,
-        fundedByBondId: fundedByBondId || undefined,
+        importerName: sessions.merchant?.companyName || "Luthuli Tech Hub Ltd",
+        importerTaxId: sessions.merchant?.taxId || "P051948271K",
+        supplierName: extraction.supplierName,
+        itemDescription: extraction.itemDescription,
+        quantity: extraction.quantity,
+        usdAmount: orderTotalUsd,
+        hsCodeOverride: extraction.hsCode,
+        incoterms: extraction.incoterms,
+        beneficiaryAccount: extraction.beneficiaryAccount,
+        beneficiarySwift: extraction.beneficiarySwift,
+        fundingMode,
+        walletAmountUsd: fundingMode === "HYBRID" ? hybridSplit.walletUsd : fundingMode === "WALLET_ONLY" ? orderTotalUsd : 0,
+        loanAmountUsd: neededLoan,
+        fundedByBondId: neededLoan > 0 && earmarkedBond ? earmarkedBond.id : undefined,
       });
-      setSelectedTradeId(trade.id);
+
+      const res = await api.triggerOnrampWebhook(created.id, opts);
+      if (res.refunded || res.trade.stage === "CANCELLED_REFUNDED" || res.trade.stage === "FAILED") {
+        setFailedState({
+          reason:
+            res.reason ||
+            res.trade.chinaPayout?.failureReason ||
+            res.trade.lastError ||
+            "Supplier bank rejected the wire. Fiber escrow was atomically cancelled with zero gas spent.",
+          refunded: true,
+        });
+      } else {
+        setSettledTrade(res.trade);
+      }
       await refreshAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setFailedState({
+        reason: err instanceof Error ? err.message : String(err),
+        refunded: false,
+      });
     } finally {
       setBusy(null);
     }
   }
-
-  async function handleSettle(
-    tradeId: string,
-    opts: { holdOnly?: boolean; simulateBankFailure?: boolean } = {},
-  ) {
-    setError(null);
-    setBusy(opts.simulateBankFailure ? "fail" : opts.holdOnly ? "hold" : "settle");
-    try {
-      const { trade } = await api.triggerOnrampWebhook(tradeId, opts);
-      setSelectedTradeId(trade.id);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function handleCancelHold(tradeId: string) {
-    setError(null);
-    setBusy("cancel");
-    try {
-      const { trade } = await api.cancelHold(tradeId);
-      setSelectedTradeId(trade.id);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const isQuoted =
-    activeTrade?.stage === "ONRAMP_QUOTED" || activeTrade?.stage === "QADI_QUOTED";
-  const stageIdx = activeTrade ? completedStageIndex(activeTrade) : -1;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <p className="font-mono-code text-xs text-[#2bff6e]">
-          {zh ? "肯尼亚 M-PESA → 香港 / 中国合规美元直结" : "KES M-PESA → CLEAN HK / CHINA USD WIRE"}
+        <p className="font-mono-code text-xs uppercase tracking-wider text-[#2bff6e]">
+          {zh ? "AI 自动解析发票 · 一键支付中国工厂" : "AI-POWERED SUPPLIER SETTLEMENT"}
         </p>
-        <h1 className="font-display mt-1 text-2xl font-medium text-[#f5f8f6]">
-          {zh ? "向中国供应商发起美元结算" : "Pay Chinese Factory in Clean USD"}
+        <h1 className="font-display mt-1 text-2xl font-medium text-[#f5f8f6] sm:text-3xl">
+          {zh ? "支付供应商" : "Pay Supplier"}
         </h1>
+        <p className="mt-1 text-xs text-[#92a099]">
+          Attach your supplier invoice — SilkRail AI extracts all details and automatically routes clean USD settlement.
+        </p>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-          {error}
+      {/* Step 1: Drop / Attach Supplier Invoice */}
+      <section className="sr-panel rounded-2xl p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-sm font-medium text-[#f5f8f6]">
+            <Sparkles className="h-4 w-4 text-[#39ff14]" />
+            <span>1. Attach Supplier Invoice</span>
+          </div>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => {
+              setAttachmentName("Huaqiangbei_Proforma_Sample.txt");
+              void runExtraction({ proformaText: SAMPLE_PROFORMA_TEXT });
+            }}
+            className="font-mono-code text-xs text-[#2bff6e] hover:underline"
+          >
+            Load sample invoice
+          </button>
         </div>
-      )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: AI Proforma Intake + Quote Form */}
-        <section className="sr-panel rounded-2xl p-6 lg:col-span-7">
-          {/* AI Proforma Intake */}
-          <div className="border-b border-white/10 pb-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 text-sm font-medium text-[#f5f8f6]">
-                <Sparkles className="h-4 w-4 text-[#39ff14]" />
-                <span>{zh ? "AI 智能解析形式发票 (GLM-5.3-Flash)" : "AI Proforma Auto-Fill (GLM-5.3-Flash)"}</span>
+        <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#39ff14]/40 bg-black/40 px-6 py-8 text-center transition hover:border-[#39ff14] hover:bg-[#39ff14]/[0.04]">
+          {busy === "extract" ? (
+            <>
+              <Loader2 className="h-7 w-7 animate-spin text-[#39ff14]" />
+              <div className="mt-2.5 text-sm font-medium text-[#f5f8f6]">
+                Reading invoice with GLM 5.3 Flash…
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImageDataUrl(undefined);
-                    setPdfDataUrl(undefined);
-                    setAttachmentName(null);
-                    setProformaText(SAMPLE_HK_PROFORMA);
-                    void handleExtract(SAMPLE_HK_PROFORMA, true);
-                  }}
-                  className="text-[#2bff6e] hover:underline"
-                >
-                  HK CHATS Sample
-                </button>
-                <span className="text-white/20">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImageDataUrl(undefined);
-                    setPdfDataUrl(undefined);
-                    setAttachmentName(null);
-                    setProformaText(SAMPLE_MAINLAND_PROFORMA);
-                    void handleExtract(SAMPLE_MAINLAND_PROFORMA, true);
-                  }}
-                  className="text-[#b4c0b9] hover:text-white hover:underline"
-                >
-                  SWIFT OUR Sample
-                </button>
+              <div className="mt-1 text-xs text-[#92a099]">
+                Extracting supplier, USD amount, HS code &amp; bank details
+              </div>
+            </>
+          ) : (
+            <>
+              <FileUp className="h-7 w-7 text-[#39ff14]" />
+              <div className="mt-2.5 text-sm font-medium text-[#f5f8f6]">
+                {attachmentName ? `Attached: ${attachmentName}` : "Drop PDF, Photo, or Invoice File"}
+              </div>
+              <div className="mt-1 text-xs text-[#92a099]">
+                Supports English &amp; Chinese (中文) proforma invoices up to 5 MB
+              </div>
+            </>
+          )}
+          <input
+            type="file"
+            accept="image/*,.pdf,application/pdf,.txt"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
+        </label>
+
+        {error && (
+          <div className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+            {error}
+          </div>
+        )}
+
+        {/* AI Auto-Filled Summary Card (Zero Manual Form Bloat & Zero Rail Selector!) */}
+        {extraction && (
+          <div className="mt-5 rounded-xl border border-white/10 bg-black/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-3">
+              <div>
+                <div className="text-xs text-[#92a099]">Supplier</div>
+                <div className="text-base font-medium text-[#f5f8f6]">{extraction.supplierName}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs text-[#92a099]">Invoice Total</div>
+                <div className="font-mono-code text-xl font-semibold text-[#39ff14]">
+                  ${orderTotalUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
+                </div>
               </div>
             </div>
-
-            <textarea
-              rows={2}
-              value={proformaText}
-              onChange={(e) => setProformaText(e.target.value)}
-              placeholder="Paste WeChat/WhatsApp proforma text (EN or 中文), or upload a PDF/image invoice…"
-              className="sr-input mt-3 resize-none text-xs"
-            />
-
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              <label className="sr-btn-ghost cursor-pointer rounded-lg px-3 py-1.5 text-xs">
-                <ImagePlus className="h-3.5 w-3.5 text-[#39ff14]" />
-                <span>{attachmentName ?? "Attach Invoice PDF / Photo / TXT"}</span>
-                <input
-                  type="file"
-                  accept="image/*,.pdf,application/pdf,.txt"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-              </label>
-
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void handleExtract()}
-                className="sr-btn-ghost rounded-lg px-3.5 py-1.5 text-xs font-semibold text-[#2bff6e]"
-              >
-                {busy === "extract" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span>Extract &amp; Classify HS Code</span>
-              </button>
-            </div>
-
-            {extraction && (
-              <div className="mt-2.5 font-mono-code text-xs text-[#2bff6e]">
-                Extracted HS {extraction.hsCode} · SAFE {extraction.customsExportCode} ·{" "}
-                {extraction.bankRail} ({extraction.aiModel})
+            <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <div className="text-[#92a099]">Goods</div>
+                <div className="mt-0.5 truncate text-[#f5f8f6]">
+                  {extraction.quantity}× {extraction.itemDescription}
+                </div>
               </div>
-            )}
+              <div>
+                <div className="text-[#92a099]">HS Code · SAFE</div>
+                <div className="font-mono-code mt-0.5 text-[#f5f8f6]">
+                  {extraction.hsCode} · {extraction.customsExportCode}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#92a099]">Beneficiary Account</div>
+                <div className="font-mono-code mt-0.5 truncate text-[#f5f8f6]">
+                  {extraction.beneficiaryAccount ?? "Auto-matched"} ({extraction.beneficiarySwift ?? "SWIFT"})
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 text-[11px] text-[#92a099]">
+              Auto-filled by <span className="font-mono-code text-[#2bff6e]">{extraction.aiModel}</span> · Settlement routing handled automatically by SilkRail.
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Step 2: Payment Source Selection (Wallet / Loan / Hybrid) */}
+      {extraction && !settledTrade && (
+        <section className="sr-panel-calm rounded-2xl p-6">
+          <div className="text-sm font-medium text-[#f5f8f6]">2. How would you like to pay?</div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[
+              {
+                id: "WALLET_ONLY" as const,
+                title: "sUSD Wallet",
+                sub: `${merchantNode?.totalLocalBalance ?? "0.00"} sUSD live`,
+                icon: Wallet,
+              },
+              {
+                id: "LOAN_ONLY" as const,
+                title: "Request Loan",
+                sub: `Limit: $${maxLoanUsd.toLocaleString()}`,
+                icon: Banknote,
+              },
+              {
+                id: "HYBRID" as const,
+                title: "Hybrid Split",
+                sub: "Wallet + Loan mix",
+                icon: Layers,
+              },
+            ].map((opt) => {
+              const Icon = opt.icon;
+              const active = fundingMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFundingMode(opt.id)}
+                  className={`rounded-xl border p-4 text-left transition ${
+                    active
+                      ? "border-[#39ff14] bg-[#39ff14]/10"
+                      : "border-white/10 bg-black/40 hover:border-white/25"
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 ${active ? "text-[#39ff14]" : "text-[#92a099]"}`} />
+                  <div className="mt-2 text-sm font-medium text-[#f5f8f6]">{opt.title}</div>
+                  <div className="font-mono-code mt-0.5 text-[11px] text-[#92a099]">{opt.sub}</div>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Supplier Quote Form */}
-          <form onSubmit={handleCreateQuote} className="mt-5 space-y-4">
-            <div className="grid grid-cols-1 gap-3.5">
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">Chinese Factory / Exporter</label>
-                <input
-                  required
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  className="sr-input"
-                />
+          {fundingMode === "HYBRID" && (
+            <div className="mt-4 rounded-xl border border-white/10 bg-black/40 p-4">
+              <div className="mb-2 flex justify-between text-xs">
+                <span className="text-[#2bff6e]">
+                  Wallet Cash: ${hybridSplit.walletUsd.toLocaleString()} ({hybridWalletPct}%)
+                </span>
+                <span className="text-[#f5f8f6]">
+                  Loan Draw: ${hybridSplit.loanUsd.toLocaleString()} ({100 - hybridWalletPct}%)
+                </span>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">USD Settlement Rail</label>
-                <select
-                  value={bankRail}
-                  onChange={(e) => handleBankRailChange(e.target.value as BankRail)}
-                  className="sr-input"
-                >
-                  <option value="HK_CHATS">HK CHATS (Hong Kong USD · SAFE 1039)</option>
-                  <option value="XTRANSFER_USD">XTransfer USD (SAFE 1039)</option>
-                  <option value="LIANLIAN_EXPORT">LianLian Export (SAFE 1039)</option>
-                  <option value="CN_SWIFT_OUR">Mainland China SWIFT OUR (SAFE 0110)</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-[#b4c0b9]">Goods Description</label>
               <input
-                required
-                value={itemDescription}
-                onChange={(e) => setItemDescription(e.target.value)}
-                className="sr-input"
+                type="range"
+                min={10}
+                max={90}
+                step={5}
+                value={hybridWalletPct}
+                onChange={(e) => setHybridWalletPct(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#39ff14]"
               />
             </div>
+          )}
 
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">Order Total (USD)</label>
-                <input
-                  type="number"
-                  required
-                  min={10}
-                  step="0.01"
-                  value={Number.isFinite(usdAmount) ? usdAmount : ""}
-                  onChange={(e) =>
-                    setUsdAmount(e.target.value === "" ? Number.NaN : Number(e.target.value))
-                  }
-                  className="sr-input font-mono-code"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">Quantity</label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  step={1}
-                  value={Number.isFinite(quantity) ? quantity : ""}
-                  onChange={(e) =>
-                    setQuantity(e.target.value === "" ? Number.NaN : Number(e.target.value))
-                  }
-                  className="sr-input font-mono-code"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">HS Code (auto if blank)</label>
-                <input
-                  value={hsCodeOverride}
-                  onChange={(e) => setHsCodeOverride(e.target.value)}
-                  placeholder="8517.13.00"
-                  className="sr-input font-mono-code"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3.5">
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">Importer Name &amp; KRA PIN</label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    value={importerName}
-                    onChange={(e) => setImporterName(e.target.value)}
-                    className="sr-input text-xs"
-                  />
-                  <input
-                    value={importerTaxId}
-                    onChange={(e) => setImporterTaxId(e.target.value)}
-                    className="sr-input font-mono-code text-xs"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#b4c0b9]">Beneficiary Account &amp; SWIFT</label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    value={beneficiaryAccount}
-                    onChange={(e) => setBeneficiaryAccount(e.target.value)}
-                    className="sr-input font-mono-code text-xs"
-                  />
-                  <input
-                    value={beneficiarySwift}
-                    onChange={(e) => setBeneficiarySwift(e.target.value)}
-                    className="sr-input font-mono-code text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {earmarkedBonds.length > 0 && (
-              <div>
-                <label className="mb-1 block text-xs text-[#2bff6e]">
-                  Fund with Earmarked Restocking Loan Credit (Optional)
-                </label>
-                <select
-                  value={fundedByBondId}
-                  onChange={(e) => setFundedByBondId(e.target.value)}
-                  className="sr-input"
-                >
-                  <option value="">Pay directly via KES M-Pesa</option>
-                  {earmarkedBonds.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      Bond {b.id} — ${((b.earmarkedSupplierCreditUsdCents ?? 0) / 100).toLocaleString()} earmarked
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
+          {/* Action Buttons */}
+          <div className="mt-5 space-y-2.5">
             <button
-              type="submit"
+              type="button"
               disabled={busy !== null}
-              className="sr-btn-neon w-full rounded-xl px-5 py-3 text-sm"
+              onClick={() => void handleExecutePayment({ holdOnly: false })}
+              className="sr-btn-neon w-full rounded-xl px-5 py-3.5 text-sm font-semibold"
             >
-              {busy === "quote" ? (
+              {busy === "pay" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ArrowUpRight className="h-4 w-4" />
               )}
-              <span>Create KES M-Pesa Quote &amp; SAFE Invoice</span>
+              <span>
+                {busy === "pay"
+                  ? "Settling via Fiber Escrow & Clean USD Wire…"
+                  : `Pay $${orderTotalUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })} Now`}
+              </span>
             </button>
-          </form>
-        </section>
 
-        {/* Right: Active Settlement Execution & Live Status */}
-        <section className="sr-panel-calm flex flex-col justify-between rounded-2xl p-6 lg:col-span-5">
-          {!activeTrade ? (
-            <div className="py-16 text-center text-xs text-[#92a099]">
-              Create a supplier quote on the left to lock Fiber escrow or execute instant clean USD settlement.
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleExecutePayment({ holdOnly: true })}
+                className="inline-flex items-center gap-1.5 text-[#b4c0b9] hover:text-[#39ff14]"
+              >
+                {busy === "hold" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5 text-[#39ff14]" />}
+                <span>Lock Escrow Only (Exporter releases upon shipping)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleExecutePayment({ simulateBankFailure: true })}
+                className="text-amber-300/80 hover:text-amber-200 hover:underline"
+              >
+                {busy === "fail" ? "Testing…" : "Test failed wire"}
+              </button>
             </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-4">
-                <div>
-                  <div className="font-mono-code text-xs text-[#2bff6e]">
-                    {activeTrade.invoice.invoiceNumber}
-                  </div>
-                  <h2 className="font-display mt-0.5 text-lg font-medium text-[#f5f8f6]">
-                    {activeTrade.supplierName}
-                  </h2>
-                  <div className="font-mono-code mt-1 text-xs text-[#b4c0b9]">
-                    {activeTrade.localCurrency ?? "KES"}{" "}
-                    {(activeTrade.localAmount ?? activeTrade.kesAmount).toLocaleString()} → $
-                    {(activeTrade.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}{" "}
-                    USD
-                  </div>
-                </div>
+          </div>
+        </section>
+      )}
+
+      {/* Animated Success Card */}
+      {settledTrade && (
+        <section className="relative overflow-hidden rounded-2xl border border-[#39ff14]/50 bg-[#39ff14]/[0.07] p-7 text-center">
+          <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#39ff14]/30" />
+            <span className="relative grid h-14 w-14 place-items-center rounded-full border border-[#39ff14] bg-[#041406] text-[#39ff14]">
+              <CheckCircle2 className="h-7 w-7" />
+            </span>
+          </div>
+
+          <h2 className="font-display mt-4 text-xl font-semibold text-[#f5f8f6]">
+            {settledTrade.stage === "FIBER_HOLD_LOCKED"
+              ? "Escrow Locked on Fiber Network"
+              : "Supplier Paid & CKB Receipt Anchored"}
+          </h2>
+          <p className="mt-1.5 text-sm text-[#b4c0b9]">
+            ${(settledTrade.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })} USD to{" "}
+            <span className="text-[#f5f8f6]">{settledTrade.supplierName}</span>
+            {settledTrade.chinaPayout?.chatsReference ? ` · Ref ${settledTrade.chinaPayout.chatsReference}` : ""}
+          </p>
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => downloadCommercialInvoice(settledTrade)}
+              className="sr-btn-ghost rounded-xl px-4 py-2"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download Invoice</span>
+            </button>
+            {settledTrade.ckbReceipt && (
+              <a
+                href={settledTrade.ckbReceipt.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="sr-btn-neon rounded-xl px-4 py-2"
+              >
+                <span>View 145B CKB Receipt</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+            {settledTrade.stage === "FIBER_HOLD_LOCKED" && (
+              <Link href="/exporter" className="sr-btn-neon rounded-xl px-4 py-2">
+                <span>Open Exporter Portal →</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSettledTrade(null);
+                setExtraction(null);
+                setAttachmentName(null);
+              }}
+              className="sr-btn-ghost rounded-xl px-4 py-2"
+            >
+              Pay Another Supplier
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Failure Flow Card */}
+      {failedState && (
+        <section className="rounded-2xl border border-red-500/45 bg-red-950/25 p-6">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-red-400/40 bg-red-500/15 text-red-400">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <div className="flex-1">
+              <h2 className="font-display text-base font-semibold text-red-200">
+                {failedState.refunded ? "Supplier Wire Rejected — Funds Atomically Refunded" : "Payment Could Not Complete"}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-red-200/85">{failedState.reason}</p>
+              {failedState.refunded && (
+                <p className="mt-2 font-mono-code text-[11px] text-[#2bff6e]">
+                  Zero-gas Fiber Hold Invoice cancelled · 100% returned to your sUSD wallet.
+                </p>
+              )}
+              <div className="mt-4 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => downloadCommercialInvoice(activeTrade)}
-                  className="sr-btn-ghost rounded-lg px-2.5 py-1.5 text-xs"
+                  onClick={() => setFailedState(null)}
+                  className="sr-btn-ghost rounded-xl px-4 py-2 text-xs"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Invoice</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Try Again</span>
                 </button>
               </div>
-
-              {/* 4-Step Progress List */}
-              <div className="space-y-2.5">
-                {[
-                  {
-                    label:
-                      activeTrade.corridor === "NG_BANK"
-                        ? "NGN Bank Transfer Collected"
-                        : "KES M-Pesa Collected",
-                    desc:
-                      activeTrade.corridor === "NG_BANK"
-                        ? "Qadi NGN → Base USDC"
-                        : "Fonbnk KES → Base USDC",
-                  },
-                  { label: "Fiber Hold Escrow Locked", desc: `Multi-hop ${activeTrade.fiberScaleSUsd} sUSD TLC` },
-                  {
-                    label:
-                      activeTrade.bankRail === "CN_SWIFT_OUR"
-                        ? "Mainland SWIFT OUR Wire"
-                        : "Hong Kong USD Wire",
-                    desc: `SAFE ${activeTrade.customsExportCode ?? "1039"} Three-Way Match`,
-                  },
-                  { label: "CKB 145B Receipt Anchored", desc: "Immutable on-chain audit proof" },
-                ].map((step, i) => {
-                  const done = stageIdx >= i;
-                  return (
-                    <div key={step.label} className="flex items-center gap-3 text-xs">
-                      <CheckCircle2
-                        className={`h-4 w-4 shrink-0 ${done ? "text-[#39ff14]" : "text-white/20"}`}
-                      />
-                      <div>
-                        <div className={done ? "font-medium text-[#f5f8f6]" : "text-[#92a099]"}>
-                          {step.label}
-                        </div>
-                        <div className="text-[11px] text-[#92a099]">{step.desc}</div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {routeIssue && isQuoted && (
-                <div className="flex items-start gap-2 rounded-xl border border-amber-400/35 bg-amber-400/10 p-3 text-xs text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{routeIssue}</span>
-                </div>
-              )}
-
-              {/* Stage-Aware Action Controls */}
-              {isQuoted && (
-                <div className="space-y-2.5 border-t border-white/10 pt-4">
-                  <button
-                    type="button"
-                    disabled={busy !== null || Boolean(routeIssue)}
-                    onClick={() => void handleSettle(activeTrade.id, { holdOnly: false })}
-                    className="sr-btn-neon w-full rounded-xl px-4 py-2.5 text-xs"
-                  >
-                    {busy === "settle" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    )}
-                    <span>Pay M-Pesa &amp; Settle End-to-End</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busy !== null || Boolean(routeIssue)}
-                    onClick={() => void handleSettle(activeTrade.id, { holdOnly: true })}
-                    className="sr-btn-ghost w-full rounded-xl px-4 py-2.5 text-xs"
-                  >
-                    {busy === "hold" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Lock className="h-3.5 w-3.5 text-[#39ff14]" />
-                    )}
-                    <span>Lock Escrow Only (Hand off to Exporter Portal)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busy !== null || Boolean(routeIssue)}
-                    onClick={() => void handleSettle(activeTrade.id, { simulateBankFailure: true })}
-                    className="w-full rounded-xl border border-amber-400/30 bg-amber-400/[0.06] px-4 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-400/12 disabled:opacity-50"
-                  >
-                    {busy === "fail" ? "Simulating…" : "Test Bank Rejection → 0-Gas Atomic Refund"}
-                  </button>
-                </div>
-              )}
-
-              {activeTrade.stage === "FIBER_HOLD_LOCKED" && (
-                <div className="space-y-2.5 border-t border-white/10 pt-4 text-xs">
-                  <div className="rounded-xl border border-[#39ff14]/35 bg-[#39ff14]/10 p-3 text-[#eafff0]">
-                    Escrow is 100% locked on Fiber! The Chinese exporter can now confirm dispatch and release clean USD from the{" "}
-                    <Link href="/exporter" className="font-semibold text-[#39ff14] underline">
-                      Exporter Portal →
-                    </Link>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => void handleCancelHold(activeTrade.id)}
-                    className="sr-btn-ghost w-full rounded-xl px-4 py-2.5 text-xs text-amber-200"
-                  >
-                    {busy === "cancel" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    )}
-                    <span>Cancel Held Payment (0-Gas Atomic Refund)</span>
-                  </button>
-                </div>
-              )}
-
-              {activeTrade.stage === "CKB_RECEIPT_ANCHORED" && activeTrade.ckbReceipt && (
-                <div className="border-t border-white/10 pt-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#2bff6e]">
-                      Settled &amp; Anchored on CKB Testnet
-                    </span>
-                    <a
-                      href={activeTrade.ckbReceipt.explorerUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-[#39ff14] hover:underline"
-                    >
-                      <span>View 145B Receipt</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </div>
-                  {activeTrade.chinaPayout?.chatsReference && (
-                    <div className="font-mono-code mt-1.5 text-[11px] text-[#92a099]">
-                      Bank Ref: {activeTrade.chinaPayout.chatsReference}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {activeTrade.stage === "CANCELLED_REFUNDED" && (
-                <div className="rounded-xl border border-amber-400/35 bg-amber-400/10 p-3 text-xs text-amber-200">
-                  Hold Invoice cancelled — merchant funds atomically refunded with zero gas spent.
-                </div>
-              )}
-
-              {(activeTrade.stage === "CHINA_PAYOUT_SETTLED" ||
-                activeTrade.stage === "FIBER_PREIMAGE_REVEALED") && (
-                <div className="rounded-xl border border-sky-400/35 bg-sky-400/10 p-3 text-xs text-sky-200">
-                  Bank wire settled; final CKB 145B receipt anchoring was interrupted
-                  {activeTrade.lastError ? ` (${activeTrade.lastError})` : ""}. Resume receipt anchoring from the{" "}
-                  <Link href="/exporter" className="font-semibold text-[#39ff14] underline">
-                    Exporter Portal →
-                  </Link>
-                </div>
-              )}
-
-              {activeTrade.stage === "FAILED" && (
-                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
-                  Settlement failed before escrow lock
-                  {activeTrade.lastError ? `: ${activeTrade.lastError}` : "."} Create a fresh quote on the left to retry.
-                </div>
-              )}
             </div>
-          )}
+          </div>
         </section>
-      </div>
+      )}
     </div>
   );
 }

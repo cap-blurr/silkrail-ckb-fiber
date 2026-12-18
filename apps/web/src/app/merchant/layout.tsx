@@ -1,35 +1,26 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Dedicated layout for the African Retail Merchant / Importer portal (/merchant/*) with minimalist navigation and role auth gate.
- *   CALLED BY: Next.js App Router for /merchant, /merchant/transactions, /merchant/loans, /merchant/pay-supplier.
+ *   ROLE: Dedicated layout for the African Retail Merchant portal (/merchant/*) with collapsible Navigation Drawer (Dashboard, Transactions, Request Funding, Pay Supplier, Settings).
+ *   CALLED BY: Next.js App Router for /merchant/*.
  *   CALLS: PortalShell, RoleAuthGate, SilkRailContext.
- *   ASSETS & STATE: Gates merchant routes behind RoleAuthGate until merchant session is active; exposes 4 focused navigation destinations.
- *   SECURITY INVARIANT: Scopes UI strictly to Kenya M-Pesa retail merchant operations (no investor pool controls or exporter payout releases mixed in).
+ *   ASSETS & STATE: Gates merchant routes behind RoleAuthGate until merchant session is active.
+ *   SECURITY INVARIANT: Scopes UI strictly to Kenya M-Pesa retail merchant operations.
  */
 
 "use client";
 
 import React, { Suspense } from "react";
-import { ArrowUpRight, Banknote, LayoutDashboard, ReceiptText } from "lucide-react";
+import { ArrowUpRight, Banknote, LayoutDashboard, ReceiptText, Settings } from "lucide-react";
 import { PortalShell, type PortalNavItem } from "../../components/PortalShell";
 import { RoleAuthGate } from "../../components/RoleAuthGate";
 import { useSilkRail } from "../../context/SilkRailContext";
 
 const MERCHANT_NAV: PortalNavItem[] = [
   { href: "/merchant", labelEn: "Dashboard", labelZh: "概览收银", icon: LayoutDashboard },
-  {
-    href: "/merchant/transactions",
-    labelEn: "Transactions",
-    labelZh: "交易记录",
-    icon: ReceiptText,
-  },
-  { href: "/merchant/loans", labelEn: "Loans", labelZh: "补货贷款", icon: Banknote },
-  {
-    href: "/merchant/pay-supplier",
-    labelEn: "Pay Supplier",
-    labelZh: "支付工厂",
-    icon: ArrowUpRight,
-  },
+  { href: "/merchant/transactions", labelEn: "Transactions", labelZh: "交易记录", icon: ReceiptText },
+  { href: "/merchant/loans", labelEn: "Request Funding", labelZh: "申请商业融资", icon: Banknote },
+  { href: "/merchant/pay-supplier", labelEn: "Pay Supplier", labelZh: "支付供应商", icon: ArrowUpRight },
+  { href: "/merchant/settings", labelEn: "Settings", labelZh: "账户设置", icon: Settings },
 ];
 
 export default function MerchantLayout({ children }: { children: React.ReactNode }) {

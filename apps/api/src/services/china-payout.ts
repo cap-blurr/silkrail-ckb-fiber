@@ -78,7 +78,9 @@ export function getAirwallexConfig() {
     !clientId.includes("optional_") &&
     !apiKey.includes("optional_") &&
     !clientId.includes("replace_with") &&
-    !apiKey.includes("replace_with");
+    !apiKey.includes("replace_with") &&
+    !clientId.includes("paste_") &&
+    !apiKey.includes("paste_");
   return { baseUrl, clientId, apiKey, hasRealCreds };
 }
 
@@ -184,7 +186,7 @@ export class AirwallexSandboxAdapter implements ChinaPayoutAdapter {
           ...(isRailB ? {} : { bank_code: "004" }),
         },
       },
-      payment_methods: [compliance.paymentMethod],
+      transfer_methods: [compliance.paymentMethod],
     };
 
     // Call 2: Validate HK / Mainland Beneficiary
@@ -198,9 +200,9 @@ export class AirwallexSandboxAdapter implements ChinaPayoutAdapter {
       signal: AbortSignal.timeout(10_000),
     });
 
-    // Call 3: Create Invoice-Matched B2B Goods Payout
+    // Call 3: Create Invoice-Matched B2B Goods Payout (Airwallex v1 /transfers/create)
     const requestId = `sr_${req.tradeId}_${crypto.randomBytes(4).toString("hex")}`;
-    const transferResp = await fetch(`${baseUrl}/api/v1/payouts/transfers/create`, {
+    const transferResp = await fetch(`${baseUrl}/api/v1/transfers/create`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -220,7 +222,8 @@ export class AirwallexSandboxAdapter implements ChinaPayoutAdapter {
       signal: AbortSignal.timeout(12_000),
     });
     if (!transferResp.ok) {
-      throw new Error(`Airwallex transfer create failed (${transferResp.status})`);
+      const errBody = await transferResp.text().catch(() => "");
+      throw new Error(`Airwallex transfer create failed (${transferResp.status}): ${errBody.slice(0, 180)}`);
     }
     const transferJson = (await transferResp.json()) as {
       id?: string;
@@ -249,20 +252,20 @@ export class AirwallexSandboxAdapter implements ChinaPayoutAdapter {
     if (!entry) {
       throw new Error(`Unknown Airwallex transfer ${payoutRef}`);
     }
-    const targetStatus = entry.req.simulateFailure ? "FAILED" : "SETTLED";
+    const airwallexNextStatus = entry.req.simulateFailure ? "FAILED" : "SENT";
 
-    // Call 4: Trigger Airwallex Sandbox Simulation Transition
-    await fetch(`${entry.baseUrl}/api/v1/simulation/payments/transfers/${payoutRef}/transition`, {
+    // Call 4: Trigger Airwallex Sandbox Simulation Transition (PROCESSING -> SENT | FAILED)
+    await fetch(`${entry.baseUrl}/api/v1/simulation/transfers/${payoutRef}/transition`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${entry.token}`,
       },
-      body: JSON.stringify({ next_status: targetStatus }),
+      body: JSON.stringify({ next_status: airwallexNextStatus }),
       signal: AbortSignal.timeout(10_000),
     });
 
-    if (targetStatus === "FAILED") {
+    if (airwallexNextStatus === "FAILED") {
       const failureReason =
         "Airwallex Sandbox compliance transition -> FAILED (beneficiary SAFE three-way mismatch); triggering atomic Fiber refund.";
       traceStore.emitXRay({

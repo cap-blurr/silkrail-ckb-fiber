@@ -145,8 +145,16 @@ export default function MerchantTransactionsPage() {
                       <td className="font-mono-code px-5 py-3.5 text-xs text-[#b4c0b9]">
                         ${(c.waterfall.bondSliceUsdCents / 100).toFixed(2)}
                       </td>
-                      <td className="font-mono-code px-5 py-3.5 text-xs text-[#2bff6e]">
-                        {c.merchantFiberDelivery.status} · {c.merchantFiberDelivery.latencyMs}ms
+                      <td className="font-mono-code px-5 py-3.5 text-xs">
+                        {c.status === "FAILED" ? (
+                          <span className="rounded-full border border-red-400/40 bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-300">
+                            FAILED
+                          </span>
+                        ) : (
+                          <span className="text-[#2bff6e]">
+                            {c.merchantFiberDelivery.status} · {c.merchantFiberDelivery.latencyMs}ms
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))

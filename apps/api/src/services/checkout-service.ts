@@ -39,6 +39,7 @@ export async function processMerchantCheckout(params: {
   sweepPct?: number;
   evmTxHash?: string;
   bondId?: string;
+  simulateFailure?: boolean;
 }): Promise<{ checkout: MerchantCheckoutEvent; coupon?: MicroCouponStreamEvent }> {
   const corridor: PaymentCorridor = params.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
   const cfg = CORRIDOR_CONFIG[corridor];
@@ -46,10 +47,10 @@ export async function processMerchantCheckout(params: {
 
   let grossUsdCents: number;
   if (params.usdAmount && params.usdAmount > 0) {
-    grossUsdCents = Math.max(100, Math.round(params.usdAmount * 100));
+    grossUsdCents = Math.max(50, Math.round(params.usdAmount * 100));
   } else {
-    const localAmt = Math.max(1_000, params.localAmount ?? defaultLocal);
-    grossUsdCents = Math.max(100, Math.round((localAmt / cfg.defaultFxRatePerUsd) * 100));
+    const localAmt = Math.max(100, params.localAmount ?? defaultLocal);
+    grossUsdCents = Math.max(50, Math.round((localAmt / cfg.defaultFxRatePerUsd) * 100));
   }
 
   const skuDescription =
@@ -59,13 +60,89 @@ export async function processMerchantCheckout(params: {
       : "iPhone 16 Pro Max 256GB (Nairobi Luthuli Ave POS)");
 
   const customerPhoneHash = hashCustomerPhone(params.customerPhone);
+  const checkoutId = `chk_${crypto.randomBytes(5).toString("hex")}`;
 
-  // Step 1: Collect buyer KES (Fonbnk M-Pesa STK) or NGN (Qadi NIP) -> Base USDC quote
+  // Step 1: Collect buyer KES (Safaricom Daraja / Fonbnk M-Pesa STK) -> Base USDC quote
   const onramp = await createCorridorQuote({
     corridor,
     usdCents: grossUsdCents,
     mpesaPhone: params.customerPhone,
   });
+
+  // Explicit Failed Payment Path (customer cancelled PIN, insufficient M-Pesa balance, or STK timeout):
+  // Zero USDC->sUSD conversion, zero loan deduction, zero Fiber settlement, and NO receipt generated!
+  if (params.simulateFailure) {
+    const failureReason =
+      "M-Pesa STK Push declined by customer (ResultCode 1032: Request cancelled or insufficient M-Pesa balance). Zero funds settled or deducted.";
+    const zeroWaterfall = {
+      grossSaleUsdCents: grossUsdCents,
+      sweepPct: 0,
+      netToMerchantUsdCents: 0,
+      bondSliceUsdCents: 0,
+      investorPrincipalUsdCents: 0,
+      investorInterestUsdCents: 0,
+      protocolInterestShareUsdCents: 0,
+      investorInterestShareBps: WATERFALL_CONFIG.INVESTOR_INTEREST_SHARE_BPS,
+      protocolInterestShareBps: WATERFALL_CONFIG.PROTOCOL_INTEREST_SHARE_BPS,
+    };
+    const failedCheckout: MerchantCheckoutEvent = {
+      id: checkoutId,
+      timestamp: new Date().toISOString(),
+      status: "FAILED",
+      failureReason,
+      corridor,
+      provider: onramp.provider,
+      localCurrency: onramp.localCurrency,
+      localAmount: onramp.localAmount,
+      fxRatePerUsd: onramp.fxRatePerUsd,
+      skuDescription,
+      customerPhoneHash,
+      grossUsdCents,
+      onrampQuoteId: onramp.quoteId,
+      onrampBadge: onramp.badge,
+      evmIngress: {
+        network: "Base Sepolia",
+        chainId: 84532,
+        usdcContract: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        treasuryAddress: onramp.treasuryWalletAddress || "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+        evmTxHash: `0x${"0".repeat(64)}` as Hex32,
+        usdcAmountBaseUnits: "0",
+        usdcAmountDisplay: "0.00",
+        sUsdMappedAmount: "0.00",
+        confirmations: 0,
+        requiredConfirmations: 1,
+        verifiedOnRpc: false,
+        badge: onramp.badge,
+        observedAt: new Date().toISOString(),
+      },
+      bondAutoDeducted: false,
+      waterfall: zeroWaterfall,
+      merchantFiberDelivery: {
+        direction: "hub -> merchant",
+        amountSUsd: "0.00",
+        paymentHash: `0x${"0".repeat(64)}` as Hex32,
+        status: "Failed",
+        latencyMs: 0,
+        badge: onramp.badge,
+      },
+      badge: onramp.badge,
+    };
+    traceStore.addCheckout(failedCheckout);
+    traceStore.emitXRay({
+      type: "MERCHANT_CHECKOUT_SPLIT",
+      badge: onramp.badge,
+      node: "merchant",
+      title: `M-Pesa Checkout Failed (${onramp.localCurrency} ${onramp.localAmount.toLocaleString()})`,
+      summary: failureReason,
+      payload: {
+        checkoutId,
+        status: "FAILED",
+        failureReason,
+        onrampQuoteId: onramp.quoteId,
+      },
+    });
+    return { checkout: failedCheckout };
+  }
 
   // Step 2: Check for active working-capital bond & compute exact integer-cent Waterfall Split
   const activeBond =
@@ -95,7 +172,6 @@ export async function processMerchantCheckout(params: {
   });
 
   // Step 4B: Deliver net proceeds (85-90% if active bond, 100% if no active bond) onto Merchant Fiber Channel (hub -> merchant) in <250ms
-  const checkoutId = `chk_${crypto.randomBytes(5).toString("hex")}`;
   const delivery = await fiberOrchestrator.deliverCheckoutProceedsToMerchant(
     netFiberSUsd,
     `silkrail-pos:${checkoutId}:${skuDescription.slice(0, 28)}`,
@@ -144,6 +220,21 @@ export async function processMerchantCheckout(params: {
     };
     traceStore.addCoupon(couponEvent);
 
+    // Credit investor sUSD wallet with returned principal + 82% interest
+    const investorCreditCents =
+      waterfall.investorPrincipalUsdCents + waterfall.investorInterestUsdCents;
+    if (investorCreditCents > 0) {
+      try {
+        traceStore.mutateInvestorWallet({
+          type: "COUPON_CREDIT",
+          amountSUsdCents: investorCreditCents,
+          note: `Pool auto-repayment from ${activeBond.merchantName} (${skuDescription.slice(0, 32)})`,
+        });
+      } catch {
+        // Best-effort wallet sync
+      }
+    }
+
     traceStore.emitXRay({
       type: "WATERFALL_DISTRIBUTED",
       badge: "LIVE_TESTNET",
@@ -171,6 +262,8 @@ export async function processMerchantCheckout(params: {
   const checkout: MerchantCheckoutEvent = {
     id: checkoutId,
     timestamp: new Date().toISOString(),
+    status: "SUCCESS",
+    receiptNumber: `SR-POS-${Date.now().toString().slice(-6)}`,
     corridor,
     provider: onramp.provider,
     localCurrency: onramp.localCurrency,

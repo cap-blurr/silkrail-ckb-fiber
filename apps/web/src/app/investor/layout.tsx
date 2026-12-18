@@ -1,39 +1,30 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Dedicated layout for the Bond Investor portal (/investor/*) featuring prominent CKB CCC Wallet Connect and minimalist pool/bond navigation.
- *   CALLED BY: Next.js App Router for /investor, /investor/bonds, /investor/yield.
+ *   ROLE: Dedicated layout for the Bond Investor portal (/investor/*) with Navigation Drawer (Dashboard, sUSD Wallet, History & Performance, Settings) and prominent CKB Wallet Connect.
+ *   CALLED BY: Next.js App Router for /investor/*.
  *   CALLS: PortalShell, RoleAuthGate, SilkRailContext.
- *   ASSETS & STATE: Gates investor routes behind RoleAuthGate until investor session is active; connects directly to CCC Testnet wallets.
- *   SECURITY INVARIANT: Surfaces investor capital deployment, <=5% diversification metrics, and real-time yield accrual without mixing retail POS forms.
+ *   ASSETS & STATE: Gates investor routes behind RoleAuthGate; removes USD bank payouts and focuses strictly on sUSD pooled bonds (5-50 businesses).
+ *   SECURITY INVARIANT: Investors only participate in diversified risk-matched pools; CKB sUSD deposits/withdrawals are available anytime.
  */
 
 "use client";
 
 import React, { Suspense } from "react";
-import { Layers, LineChart, ShieldCheck } from "lucide-react";
+import { Layers, LineChart, Settings, Wallet } from "lucide-react";
 import { PortalShell, type PortalNavItem } from "../../components/PortalShell";
 import { RoleAuthGate } from "../../components/RoleAuthGate";
 import { useSilkRail } from "../../context/SilkRailContext";
 
 const INVESTOR_NAV: PortalNavItem[] = [
+  { href: "/investor", labelEn: "Pooled Bonds", labelZh: "债券池市场", icon: Layers },
+  { href: "/investor/wallet", labelEn: "sUSD Wallet", labelZh: "sUSD 钱包", icon: Wallet },
   {
-    href: "/investor",
-    labelEn: "Portfolio & Pools",
-    labelZh: "组合与债池",
-    icon: Layers,
-  },
-  {
-    href: "/investor/bonds",
-    labelEn: "Merchant Bonds",
-    labelZh: "商户债券市场",
-    icon: ShieldCheck,
-  },
-  {
-    href: "/investor/yield",
-    labelEn: "Yield Ledger",
-    labelZh: "实时收益流水",
+    href: "/investor/history",
+    labelEn: "History & Performance",
+    labelZh: "历史与收益表现",
     icon: LineChart,
   },
+  { href: "/investor/settings", labelEn: "Settings", labelZh: "账户设置", icon: Settings },
 ];
 
 export default function InvestorLayout({ children }: { children: React.ReactNode }) {

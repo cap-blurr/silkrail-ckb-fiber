@@ -30,12 +30,15 @@ import {
   loadDeployedScripts,
   waitTxConfirmed,
 } from "./ckb-env.js";
-import { computeCreditScore } from "./credit-engine.js";
+import { computeCreditScore, priceMerchantLoanTerms } from "./credit-engine.js";
+import { assignMerchantPoolForRisk, tierToRiskProfile } from "./pool-allocator.js";
 
 export async function issueMerchantBond(params: {
   merchantName?: string;
   principalUsdCents?: number;
   couponBps?: number;
+  termWeeks?: number;
+  gracePeriodWeeks?: number;
   maturityEpochsFromNow?: number;
 }): Promise<MerchantBondRecord> {
   const credit = await computeCreditScore();
@@ -64,7 +67,23 @@ export async function issueMerchantBond(params: {
     );
   }
 
-  const couponBps = params.couponBps ?? (credit.suggestedCouponBps || 1450);
+  const termWeeks = Math.min(16, Math.max(6, Math.round(params.termWeeks ?? 10)));
+  const gracePeriodWeeks = Math.min(3, Math.max(0, Math.round(params.gracePeriodWeeks ?? 2)));
+  const priced = priceMerchantLoanTerms({
+    pdPercent: credit.riskModel?.pdPercent ?? 4.2,
+    lgdPercent: credit.riskModel?.lgdPercent ?? 42.0,
+    principalUsdCents,
+    maxLimitUsdCents: maxAllowed,
+    termWeeks,
+    gracePeriodWeeks,
+  });
+  const couponBps = params.couponBps ?? priced.aprBps;
+  const riskProfile =
+    credit.riskModel?.riskProfile && credit.riskModel.riskProfile !== "FROZEN"
+      ? credit.riskModel.riskProfile
+      : tierToRiskProfile(credit.tier);
+  const assignedPool = assignMerchantPoolForRisk(riskProfile);
+
   const client = getCkbClient();
   // Merchant signs Bond issuance + BondShare xUDT owner-mode mint (100% separate xUDT identity from hub's sUSD!)
   const merchantSigner = getNodeSigner("merchant", client);
@@ -74,7 +93,7 @@ export async function issueMerchantBond(params: {
 
   const header = await client.getTipHeader();
   const currentEpoch = Number(header.epoch[0]);
-  const maturityEpoch = currentEpoch + (params.maturityEpochsFromNow ?? 180); // ~30 days (6 epochs/day)
+  const maturityEpoch = currentEpoch + (params.maturityEpochsFromNow ?? termWeeks * 42); // ~6 epochs/day * 7 days/wk
 
   const bondUniqueId = `0x${crypto.randomBytes(32).toString("hex")}` as Hex32;
   const bondDataStruct: MerchantBondData = {
@@ -173,6 +192,11 @@ export async function issueMerchantBond(params: {
     principalUsdCents,
     couponBps,
     maturityEpoch,
+    termWeeks,
+    gracePeriodWeeks,
+    riskProfile,
+    assignedPoolId: assignedPool.poolId,
+    assignedPoolName: assignedPool.poolName,
     verified90dVolumeCents: credit.verified90dVolumeCents,
     repaidUsdCents: 0,
     onchainRepaidUsdCents: 0,

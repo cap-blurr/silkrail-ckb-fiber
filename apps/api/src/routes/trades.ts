@@ -15,6 +15,7 @@ import {
   type BankRail,
   type CustomsExportCode,
   type PaymentCorridor,
+  type SupplierFundingMode,
   type TradeOrder,
   type TradeStage,
 } from "@silkrail/shared";
@@ -223,6 +224,9 @@ tradesRouter.post("/", async (req, res) => {
       customsExportCode?: CustomsExportCode;
       beneficiaryAccount?: string;
       beneficiarySwift?: string;
+      fundingMode?: SupplierFundingMode;
+      walletAmountUsd?: number;
+      loanAmountUsd?: number;
       fundedByBondId?: string;
       attachments?: InvoiceAttachment[];
     };
@@ -257,7 +261,29 @@ tradesRouter.post("/", async (req, res) => {
     }
     const usdCents = Math.round(rawUsdCents);
 
-    const bankRail: BankRail = body.bankRail || "HK_CHATS";
+    // SilkRail automatically selects optimal settlement rail based on supplier bank details (merchant doesn't pick rail)
+    const inferredSwift = (body.beneficiarySwift || "").toUpperCase();
+    const autoBankRail: BankRail =
+      body.bankRail ||
+      (inferredSwift.includes("CN") || (body.beneficiaryAccount || "").toUpperCase().startsWith("CN-")
+        ? "CN_SWIFT_OUR"
+        : "HK_CHATS");
+    const bankRail: BankRail = autoBankRail;
+
+    const fundingMode: SupplierFundingMode =
+      body.fundingMode === "LOAN_ONLY" || body.fundingMode === "HYBRID"
+        ? body.fundingMode
+        : "WALLET_ONLY";
+    let walletAmountUsdCents = usdCents;
+    let loanAmountUsdCents = 0;
+    if (fundingMode === "LOAN_ONLY") {
+      walletAmountUsdCents = 0;
+      loanAmountUsdCents = usdCents;
+    } else if (fundingMode === "HYBRID") {
+      const wCents = Math.max(0, Math.min(usdCents, Math.round((body.walletAmountUsd ?? usdCents / 200) * 100)));
+      walletAmountUsdCents = wCents;
+      loanAmountUsdCents = Math.max(0, usdCents - wCents);
+    }
 
     // Closed-loop bond disbursement check: if funding via earmarked bond credit, validate available balance
     let fundedByBondId: string | undefined;
@@ -269,11 +295,17 @@ tradesRouter.post("/", async (req, res) => {
       }
       if ((bond.earmarkedSupplierCreditUsdCents ?? 0) <= 0) {
         res.status(400).json({
-          error: `Bond ${bond.id} has $0 earmarked supplier credit remaining. Fund the bond in the Investor Portal (/investor/bonds) first.`,
+          error: `Bond ${bond.id} has $0 earmarked supplier credit remaining. Fund a matching pool in the Investor Portal first.`,
         });
         return;
       }
       fundedByBondId = bond.id;
+    } else if (fundingMode === "LOAN_ONLY" || fundingMode === "HYBRID") {
+      // Auto-link any active live bond with earmarked credit if available
+      const autoBond = traceStore
+        .getLiveBonds()
+        .find((b) => b.status === 1 && (b.earmarkedSupplierCreditUsdCents ?? 0) > 0);
+      if (autoBond) fundedByBondId = autoBond.id;
     }
 
     const merchantWallet = getPublicWallet("merchant");
@@ -321,6 +353,9 @@ tradesRouter.post("/", async (req, res) => {
       bankRail,
       customsExportCode: invoice.customsExportCode,
       wireFeeMode: invoice.wireFeeMode,
+      fundingMode,
+      walletAmountUsdCents,
+      loanAmountUsdCents,
       fundedByBondId,
       protocolFxFeeUsdCents,
       usdCents,

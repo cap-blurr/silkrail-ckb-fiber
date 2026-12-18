@@ -177,6 +177,8 @@ export interface YieldWaterfallBreakdown {
 export interface MerchantCheckoutEvent {
   id: string;
   timestamp: string;
+  status?: "SUCCESS" | "FAILED";
+  failureReason?: string;
   corridor: PaymentCorridor;
   provider: OnrampProvider;
   localCurrency: LocalFiatCurrency;
@@ -200,6 +202,7 @@ export interface MerchantCheckoutEvent {
     badge: VerificationBadge;
   };
   bondCouponEventId?: string;
+  receiptNumber?: string;
   badge: VerificationBadge;
 }
 
@@ -214,6 +217,8 @@ export interface ProtocolTreasuryLedger {
   totalMerchantNetDeliveredUsdCents: number;
   updatedAt: string;
 }
+
+export type SupplierFundingMode = "WALLET_ONLY" | "LOAN_ONLY" | "HYBRID";
 
 export interface TradeOrder {
   id: string;
@@ -232,6 +237,9 @@ export interface TradeOrder {
   bankRail: BankRail;
   customsExportCode?: CustomsExportCode;
   wireFeeMode?: WireFeeMode;
+  fundingMode?: SupplierFundingMode;
+  walletAmountUsdCents?: number;
+  loanAmountUsdCents?: number;
   fundedByBondId?: string;
   protocolFxFeeUsdCents?: number;
   usdCents: number;
@@ -319,6 +327,38 @@ export interface AntiGamingCovenantStatus {
   notes: string[];
 }
 
+export type RiskProfileLevel = "LOW" | "MODERATE" | "ELEVATED" | "FROZEN";
+
+export interface RiskFeatureContribution {
+  key: string;
+  label: string;
+  rawValue: string;
+  woe: number;
+  informationValue: number;
+  points: number;
+  impact: "POSITIVE" | "NEUTRAL" | "NEGATIVE";
+}
+
+export interface RiskModelEvaluation {
+  modelVersion: string;
+  classifierName: string;
+  regressionName: string;
+  scorecardPoints: number; // 300-850 scaled WoE Logistic Regression scorecard
+  pdPercent: number; // Calibrated 10-week Probability of Default (%)
+  lgdPercent: number; // Loss Given Default (%)
+  expectedLossPct: number; // PD * LGD (%)
+  riskProfile: RiskProfileLevel;
+  dynamicAdvanceRatePct: number; // Ridge regression predicted advance rate (<=35%)
+  recommendedTermWeeks: number; // Default 10 weeks
+  gracePeriodWeeks: number; // Default 2 weeks
+  recommendedSweepPct: number;
+  baseApyPct: number;
+  cashFlowVolatilityCv: number;
+  failureRatePct: number;
+  ocfCoverageRatio: number;
+  features: RiskFeatureContribution[];
+}
+
 export interface CreditScoreBreakdown {
   merchantLockHash: Hex32;
   merchantName: string;
@@ -345,8 +385,102 @@ export interface CreditScoreBreakdown {
   maxBondCapUsdCents: number;
   suggestedCouponBps: number;
   covenants: AntiGamingCovenantStatus;
+  riskModel?: RiskModelEvaluation;
   receiptOutPoints: Array<{ txHash: Hex32; index: number }>;
   badge: VerificationBadge;
+}
+
+export interface PooledBondSummary {
+  id: string;
+  name: string;
+  tranche: PoolTranche;
+  riskProfile: Exclude<RiskProfileLevel, "FROZEN">;
+  businessCount: number; // Min 5, Max 50
+  minBusinesses: number;
+  maxBusinesses: number;
+  targetUsdCents: number;
+  fundedUsdCents: number;
+  remainingUsdCents: number;
+  predictedYieldApyPct: number;
+  baseRiskYieldPct: number;
+  concentrationPremiumPct: number;
+  singleDefaultImpactPct: number; // LGD / businessCount (%)
+  expectedPoolLossPct: number;
+  avgPdPercent: number;
+  hhiIndex: number;
+  termWeeks: number;
+  gracePeriodWeeks: number;
+  diversificationGrade: "HIGH" | "MEDIUM" | "CONCENTRATED";
+  liveBusinessCount: number;
+  includesCurrentMerchant: boolean;
+  description: string;
+}
+
+export interface PoolReturnEstimate {
+  investedSUsdCents: number;
+  termWeeks: number;
+  activeRepaymentWeeks: number;
+  gracePeriodWeeks: number;
+  predictedYieldApyPct: number;
+  totalInterestSUsdCents: number;
+  totalExpectedReturnSUsdCents: number;
+  weeklyPrincipalSUsdCents: number;
+  weeklyInterestSUsdCents: number;
+  weeklyTotalReturnSUsdCents: number;
+  dailyPrincipalSUsdCents: number;
+  dailyInterestSUsdCents: number;
+  dailyTotalReturnSUsdCents: number;
+  singleDefaultStressLossSUsdCents: number;
+}
+
+export interface PoolInvestmentRecord {
+  id: string;
+  invoiceNumber: string;
+  createdAt: string;
+  poolId: string;
+  poolName: string;
+  riskProfile: Exclude<RiskProfileLevel, "FROZEN">;
+  businessCount: number;
+  investorAddress: string;
+  amountSUsdCents: number;
+  predictedYieldApyPct: number;
+  termWeeks: number;
+  gracePeriodWeeks: number;
+  estimate: PoolReturnEstimate;
+  ckbTxHash?: Hex32;
+  ckbExplorerUrl?: string;
+  bondShareTypeHash?: Hex32;
+  status: "ACTIVE" | "REPAID";
+  badge: VerificationBadge;
+}
+
+export interface InvestorWalletTx {
+  id: string;
+  timestamp: string;
+  type: "DEPOSIT" | "WITHDRAW" | "POOL_INVEST" | "COUPON_CREDIT";
+  amountSUsdCents: number;
+  balanceAfterSUsdCents: number;
+  ckbAddress: string;
+  txHash?: Hex32;
+  explorerUrl?: string;
+  note: string;
+}
+
+export interface InvestorWalletState {
+  availableSUsdCents: number;
+  totalDepositedSUsdCents: number;
+  totalWithdrawnSUsdCents: number;
+  ckbAddress: string;
+  transactions: InvestorWalletTx[];
+}
+
+export interface InvestorPerformancePoint {
+  date: string;
+  label: string;
+  totalLentSUsd: number;
+  cumulativeReturnSUsd: number;
+  portfolioValueSUsd: number;
+  effectiveApyPct: number;
 }
 
 export interface MerchantBondRecord {
@@ -359,6 +493,11 @@ export interface MerchantBondRecord {
   principalUsdCents: number;
   couponBps: number;
   maturityEpoch: number;
+  termWeeks?: number;
+  gracePeriodWeeks?: number;
+  riskProfile?: Exclude<RiskProfileLevel, "FROZEN">;
+  assignedPoolId?: string;
+  assignedPoolName?: string;
   verified90dVolumeCents: number;
   repaidUsdCents: number;
   onchainRepaidUsdCents?: number;

@@ -32,6 +32,7 @@ checkoutsRouter.post("/", async (req, res) => {
       sweepPct?: number;
       evmTxHash?: string;
       bondId?: string;
+      simulateFailure?: boolean;
     };
     const result = await processMerchantCheckout(body);
     res.status(201).json({

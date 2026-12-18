@@ -1,26 +1,26 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Wholesale Chinese Exporter Dashboard (/exporter) for tracking African buyer payments, confirming 100% locked Fiber escrows, and releasing clean Hong Kong / Mainland USD bank wires.
+ *   ROLE: Simplified Wholesale Chinese Exporter Dashboard (/exporter) displaying Paid USD side-by-side with Unpaid USD and clickable invoice cards that open an inline detail card modal (no page navigation) with Release/Cancel controls.
  *   CALLED BY: Next.js App Router at /exporter inside exporter/layout.tsx.
  *   CALLS: apps/web/src/lib/api.ts (releasePayout, cancelHold), downloadCommercialInvoice, SilkRailContext.
- *   ASSETS & STATE: Filters live FIBER_HOLD_LOCKED orders ready for exporter dispatch, executes HK CHATS / SWIFT OUR settlement + preimage reveal + 145B CKB receipt anchoring.
- *   SECURITY INVARIANT: Fully bilingual (English default + instant 简体中文 toggle); discloses bank proof attestation & zero-crypto mainland wire path per docs/06.
+ *   ASSETS & STATE: Filters settled vs unpaid buyer invoices, executes Airwallex HK/CN USD release + Fiber preimage reveal + 145B CKB receipt anchoring inline.
+ *   SECURITY INVARIANT: Bilingual EN / 简体中文; discloses zero-crypto clean HK/Mainland bank settlement.
  */
 
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 import {
   CheckCircle2,
   Download,
   ExternalLink,
-  Landmark,
+  FileText,
   Loader2,
   Lock,
   RotateCcw,
-  ShieldCheck,
+  X,
 } from "lucide-react";
+import type { TradeOrder } from "@silkrail/shared";
 import { useSilkRail } from "../../context/SilkRailContext";
 import { api } from "../../lib/api";
 import { downloadCommercialInvoice } from "../../lib/invoice-download";
@@ -29,25 +29,30 @@ export default function ExporterDashboardPage() {
   const { lang, sessions, trades, refreshAll } = useSilkRail();
   const zh = lang === "zh";
 
+  const [activeInvoiceId, setActiveInvoiceId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const lockedOrders = trades.filter((t) => t.stage === "FIBER_HOLD_LOCKED");
-  const resumableOrders = trades.filter(
+  const paidOrders = trades.filter((t) => t.stage === "CKB_RECEIPT_ANCHORED");
+  const unpaidOrders = trades.filter(
+    (t) =>
+      t.stage !== "CKB_RECEIPT_ANCHORED" &&
+      t.stage !== "CANCELLED_REFUNDED" &&
+      t.stage !== "FAILED",
+  );
+  const lockedOrders = trades.filter(
     (t) =>
       t.stage === "FIBER_HOLD_LOCKED" ||
       t.stage === "CHINA_PAYOUT_SETTLED" ||
       t.stage === "FIBER_PREIMAGE_REVEALED",
   );
-  const settledOrders = trades.filter((t) => t.stage === "CKB_RECEIPT_ANCHORED");
-  const pendingOrders = trades.filter(
-    (t) => t.stage === "ONRAMP_QUOTED" || t.stage === "QADI_QUOTED",
-  );
 
-  const settledUsd = settledOrders.reduce((s, t) => s + t.usdCents, 0) / 100;
-  const lockedUsd = lockedOrders.reduce((s, t) => s + t.usdCents, 0) / 100;
-  const pendingUsd = pendingOrders.reduce((s, t) => s + t.usdCents, 0) / 100;
+  const paidUsd = paidOrders.reduce((s, t) => s + t.usdCents, 0) / 100;
+  const unpaidUsd = unpaidOrders.reduce((s, t) => s + t.usdCents, 0) / 100;
+
+  const selectedTrade: TradeOrder | null =
+    (activeInvoiceId ? trades.find((t) => t.id === activeInvoiceId) : null) ?? null;
 
   async function handleRelease(tradeId: string) {
     setError(null);
@@ -80,7 +85,7 @@ export default function ExporterDashboardPage() {
       await api.cancelHold(tradeId);
       setNotice(
         zh
-          ? "已取消该笔托管锁定，货款已零 Gas 原路退回非洲买方。"
+          ? "已取消托管锁定，货款零 Gas 退回买方。"
           : "Escrow cancelled — buyer funds refunded atomically with zero gas.",
       );
       await refreshAll();
@@ -91,54 +96,73 @@ export default function ExporterDashboardPage() {
     }
   }
 
-  function stageLabel(stage: string): string {
-    switch (stage) {
-      case "CKB_RECEIPT_ANCHORED":
-        return zh ? "美元已结清" : "Settled (CKB Anchored)";
-      case "FIBER_HOLD_LOCKED":
-        return zh ? "100% 托管已锁定" : "100% Escrow Locked";
-      case "CHINA_PAYOUT_SETTLED":
-        return zh ? "银行已出款·待释放原像" : "Bank Wired (Resume)";
-      case "FIBER_PREIMAGE_REVEALED":
-        return zh ? "已清算·待补链上回执" : "Fiber Settled (Resume CKB)";
-      case "FIAT_COLLECTED_USDC_SETTLED":
-      case "KES_COLLECTED_USDC_SETTLED":
-        return zh ? "买方已付款·锁定中" : "Buyer Paid (Locking)";
-      case "ONRAMP_QUOTED":
-      case "QADI_QUOTED":
-        return zh ? "待买方付款" : "Awaiting Buyer";
-      case "CREATED":
-      case "INVOICE_HASHED":
-        return zh ? "已建单" : "Draft";
-      case "CANCELLED_REFUNDED":
-        return zh ? "已取消退回" : "Cancelled & Refunded";
-      case "FAILED":
-        return zh ? "结算失败" : "Failed";
-      default:
-        return stage;
+  function statusPill(stage: string) {
+    if (stage === "CKB_RECEIPT_ANCHORED") {
+      return {
+        label: zh ? "已结清" : "Paid",
+        cls: "border-[#39ff14]/40 bg-[#39ff14]/12 text-[#39ff14]",
+      };
     }
+    if (stage === "FIBER_HOLD_LOCKED") {
+      return {
+        label: zh ? "托管已锁 · 待放款" : "Escrow Locked",
+        cls: "border-sky-400/40 bg-sky-400/10 text-sky-300",
+      };
+    }
+    if (stage === "CANCELLED_REFUNDED") {
+      return {
+        label: zh ? "已退款" : "Refunded",
+        cls: "border-amber-400/40 bg-amber-400/10 text-amber-300",
+      };
+    }
+    if (stage === "FAILED") {
+      return {
+        label: zh ? "失败" : "Failed",
+        cls: "border-red-400/40 bg-red-500/12 text-red-300",
+      };
+    }
+    return {
+      label: zh ? "未付款" : "Unpaid",
+      cls: "border-white/15 bg-white/5 text-[#b4c0b9]",
+    };
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="font-mono-code text-xs text-[#2bff6e]">
-            {zh ? "中国批发出口商 · 深圳 / 香港美元收款台" : "SHENZHEN & HONG KONG WHOLESALE EXPORTER DESK"}
-          </p>
-          <h1 className="font-display mt-1 text-2xl font-medium tracking-tight text-[#f5f8f6] sm:text-3xl">
-            {sessions.exporter?.companyName ?? "Huaqiangbei Mobile HK Ltd"}
-          </h1>
+      <div>
+        <p className="font-mono-code text-xs uppercase tracking-wider text-[#2bff6e]">
+          {zh ? "中国批发出口商美元结算台" : "WHOLESALE EXPORTER DESK · HK & MAINLAND USD"}
+        </p>
+        <h1 className="font-display mt-1 text-2xl font-medium tracking-tight text-[#f5f8f6] sm:text-3xl">
+          {sessions.exporter?.companyName ?? "Huaqiangbei Mobile HK Ltd"}
+        </h1>
+      </div>
+
+      {/* 2 Side-by-Side Hero Metrics: Paid Invoices USD vs Unpaid Invoices USD */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="sr-panel rounded-2xl p-6">
+          <div className="text-xs text-[#92a099]">
+            {zh ? "已收款发票总额 (USD)" : "Paid Invoices (USD)"}
+          </div>
+          <div className="font-mono-code mt-2 text-3xl font-semibold text-[#39ff14] sm:text-4xl">
+            ${paidUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+          <div className="mt-1.5 text-xs text-[#b4c0b9]">
+            {paidOrders.length} {zh ? "笔银行电汇已结清 · 零冻卡风险" : "settled bank wires · Zero P2P freeze risk"}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/exporter/compliance" className="sr-btn-ghost rounded-xl px-4 py-2 text-xs">
-            {zh ? "SAFE 1039 / 0110 单据" : "SAFE 1039 / 0110 Docs"}
-          </Link>
-          <Link href="/exporter/payouts" className="sr-btn-ghost rounded-xl px-4 py-2 text-xs">
-            <Landmark className="h-3.5 w-3.5 text-[#39ff14]" />
-            <span>{zh ? "查看香港美元汇款" : "USD Bank Ledger"}</span>
-          </Link>
+
+        <div className="sr-panel rounded-2xl p-6">
+          <div className="text-xs text-[#92a099]">
+            {zh ? "未收款 / 托管中发票总额 (USD)" : "Unpaid Invoices (USD)"}
+          </div>
+          <div className="font-mono-code mt-2 text-3xl font-semibold text-[#f5f8f6] sm:text-4xl">
+            ${unpaidUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+          <div className="mt-1.5 text-xs text-[#b4c0b9]">
+            {lockedOrders.length} {zh ? "笔已锁定待发货释放" : "locked in Fiber escrow ready for dispatch"} ·{" "}
+            {Math.max(0, unpaidOrders.length - lockedOrders.length)} {zh ? "笔待买方付款" : "awaiting buyer"}
+          </div>
         </div>
       </div>
 
@@ -153,256 +177,217 @@ export default function ExporterDashboardPage() {
         </div>
       )}
 
-      {/* 4 Core Exporter Metrics */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="sr-panel-calm rounded-2xl p-5">
-          <div className="text-xs text-[#92a099]">
-            {zh ? "已结清合规美元" : "Clean USD Settled"}
-          </div>
-          <div className="font-mono-code mt-1.5 text-2xl font-semibold text-[#2bff6e]">
-            ${settledUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-          </div>
-          <div className="mt-1 text-xs text-[#b4c0b9]">
-            {settledOrders.length} {zh ? "笔银行电汇已到账" : "bank wires settled"}
-          </div>
-        </div>
-
-        <div className="sr-panel-calm rounded-2xl p-5">
-          <div className="text-xs text-[#92a099]">
-            {zh ? "100% 锁定待发货托管" : "Locked Escrow (Ready to Ship)"}
-          </div>
-          <div className="font-mono-code mt-1.5 text-2xl font-semibold text-[#f5f8f6]">
-            ${lockedUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-          </div>
-          <div className="mt-1 text-xs text-[#b4c0b9]">
-            {lockedOrders.length} {zh ? "笔订单等待您确认发货" : "orders awaiting dispatch"}
-          </div>
-        </div>
-
-        <div className="sr-panel-calm rounded-2xl p-5">
-          <div className="text-xs text-[#92a099]">
-            {zh ? "待买方付款报价" : "Pending Buyer Quotes"}
-          </div>
-          <div className="font-mono-code mt-1.5 text-2xl font-semibold text-[#f5f8f6]">
-            ${pendingUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-          </div>
-          <div className="mt-1 text-xs text-[#b4c0b9]">
-            {pendingOrders.length} {zh ? "笔报价单待入账" : "quotes awaiting buyer funds"}
-          </div>
-        </div>
-
-        <div className="sr-panel-calm rounded-2xl p-5">
-          <div className="text-xs text-[#92a099]">
-            {zh ? "银行账户安全与合规" : "Bank Account Safety"}
-          </div>
-          <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono-code text-xl font-semibold text-[#2bff6e]">
-            <ShieldCheck className="h-5 w-5 text-[#39ff14]" />
-            <span>{zh ? "无 OTC 冻卡风险" : "No P2P Freeze Risk"}</span>
-          </div>
-          <div className="mt-1 text-xs text-[#b4c0b9]">
-            {zh ? "纯香港/内地银行美元电汇 · 零加密货币入账" : "Pure TradFi HK/CN USD wire · SAFE 1039/0110"}
-          </div>
-        </div>
-      </div>
-
-      {/* Action-Required Escrow & Resume Queue */}
-      {resumableOrders.length > 0 && (
-        <section className="sr-panel rounded-2xl border-[#39ff14]/40 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
-            <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4 text-[#39ff14]" />
-              <h2 className="font-display text-lg font-medium text-[#f5f8f6]">
-                {zh
-                  ? `待出口商处理 — 确认发货并领取美元 (${resumableOrders.length})`
-                  : `Action Required — Confirm Dispatch & Claim USD (${resumableOrders.length})`}
-              </h2>
-            </div>
-            <span className="font-mono-code text-xs text-[#2bff6e]">
-              {zh ? "Fiber 托管资金已全额保障" : "Fiber Hold Invoice protected"}
-            </span>
-          </div>
-
-          <div className="mt-4 divide-y divide-white/10">
-            {resumableOrders.map((t) => {
-              const isHeldOnly = t.stage === "FIBER_HOLD_LOCKED";
-              return (
-                <div
-                  key={t.id}
-                  className="flex flex-wrap items-center justify-between gap-4 py-4 first:pt-1 last:pb-0"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-[#f5f8f6]">{t.importerName}</span>
-                      <span className="font-mono-code text-xs text-[#2bff6e]">
-                        ${(t.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
-                      </span>
-                      <span className="rounded-full border border-white/15 px-2 py-0.5 font-mono-code text-[11px] text-[#b4c0b9]">
-                        {t.bankRail} · SAFE {t.customsExportCode ?? "1039"}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs text-[#b4c0b9]">
-                      {t.invoice.items[0]?.description} × {t.invoice.items[0]?.quantity} · Invoice{" "}
-                      <span className="font-mono-code">{t.invoice.invoiceNumber}</span>
-                    </div>
-                    {t.fiber && (
-                      <div className="font-mono-code mt-1 text-[11px] text-[#92a099]">
-                        Fiber Hold: {t.fiber.paymentHash.slice(0, 22)}… ({t.fiber.amountSUsd} sUSD)
-                      </div>
-                    )}
-                    {t.lastError && (
-                      <div className="mt-1 text-[11px] text-amber-300">
-                        {zh ? "上次中断原因：" : "Last error: "}
-                        {t.lastError}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void handleRelease(t.id)}
-                      className="sr-btn-neon rounded-xl px-4 py-2 text-xs"
-                    >
-                      {busy === `release:${t.id}` ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {isHeldOnly
-                          ? zh
-                            ? "确认发货并释放美元汇款"
-                            : "Confirm Dispatch & Release USD"
-                          : zh
-                            ? "恢复完成链上回执存证"
-                            : "Resume & Anchor CKB Receipt"}
-                      </span>
-                    </button>
-                    {isHeldOnly && (
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() => void handleCancel(t.id)}
-                        className="sr-btn-ghost rounded-xl px-3 py-2 text-xs text-amber-200"
-                      >
-                        {busy === `cancel:${t.id}` ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        )}
-                        <span>{zh ? "取消退回" : "Cancel"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Incoming Customer Payments Table */}
-      <section className="sr-panel-calm overflow-hidden rounded-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
+      {/* Clickable Invoice Cards Grid (clicking opens inline detail card, no page navigation!) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-medium text-[#f5f8f6]">
-            {zh ? "非洲买方订单与回款跟踪" : "Incoming Buyer Payments"}
+            {zh ? "客户发票与货款卡片（点击查看详情）" : "Customer Invoices (Click any card for details)"}
           </h2>
           <span className="font-mono-code text-xs text-[#92a099]">
-            {trades.length} {zh ? "笔贸易记录" : "orders"}
+            {trades.length} {zh ? "份发票" : "invoices"}
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-white/10 text-xs text-[#92a099]">
-                <th className="px-5 py-3 font-medium">{zh ? "非洲买方" : "African Buyer"}</th>
-                <th className="px-5 py-3 font-medium">{zh ? "货物与发票" : "Goods & Invoice"}</th>
-                <th className="px-5 py-3 font-medium">{zh ? "美元货款" : "USD Value"}</th>
-                <th className="px-5 py-3 font-medium">{zh ? "收款通道" : "USD Rail"}</th>
-                <th className="px-5 py-3 font-medium">{zh ? "当前状态" : "Status"}</th>
-                <th className="px-5 py-3 font-medium">{zh ? "单据与凭证" : "Docs & Proof"}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/8">
-              {trades.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-xs text-[#92a099]">
-                    {zh
-                      ? "暂无非洲买方订单。请在商户端 (/merchant/pay-supplier) 发起一笔采购付款或托管锁定。"
-                      : "No buyer orders yet. Create or lock an order in the Merchant Portal (/merchant/pay-supplier) to see it stream here."}
-                  </td>
-                </tr>
-              ) : (
-                trades.map((t) => (
-                  <tr key={t.id} className="hover:bg-white/[0.02]">
-                    <td className="px-5 py-3.5">
-                      <div className="font-medium text-[#f5f8f6]">{t.importerName}</div>
-                      <div className="font-mono-code text-[11px] text-[#92a099]">
-                        {new Date(t.createdAt).toLocaleDateString()}
+        {trades.length === 0 ? (
+          <div className="sr-panel-calm rounded-2xl p-12 text-center text-xs text-[#92a099]">
+            {zh
+              ? "暂无买方发票记录。非洲买方在商户端下单后将实时同步至此。"
+              : "No customer invoices yet. Orders submitted in the Merchant Portal stream here in real time."}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {trades.map((t) => {
+              const pill = statusPill(t.stage);
+              const isActionable =
+                t.stage === "FIBER_HOLD_LOCKED" ||
+                t.stage === "CHINA_PAYOUT_SETTLED" ||
+                t.stage === "FIBER_PREIMAGE_REVEALED";
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveInvoiceId(t.id)}
+                  className={`sr-panel-calm group rounded-2xl p-5 text-left transition hover:border-[#39ff14]/45 ${
+                    isActionable ? "border-sky-400/35" : ""
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-[#39ff14]" />
+                        <span className="font-mono-code text-xs text-[#b4c0b9]">
+                          {t.invoice.invoiceNumber}
+                        </span>
                       </div>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="text-[#f5f8f6]">{t.invoice.items[0]?.description}</div>
-                      <div className="font-mono-code text-[11px] text-[#92a099]">
-                        {t.invoice.invoiceNumber} · HS {t.invoice.items[0]?.hsCode}
+                      <div className="mt-1.5 truncate text-base font-medium text-[#f5f8f6]">
+                        {t.importerName}
                       </div>
-                    </td>
-                    <td className="font-mono-code px-5 py-3.5 font-semibold text-[#2bff6e]">
-                      ${(t.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="font-mono-code px-5 py-3.5 text-xs text-[#b4c0b9]">
-                      <div>{t.bankRail}</div>
-                      <div className="text-[11px] text-[#92a099]">
-                        SAFE {t.customsExportCode ?? "1039"}
+                      <div className="mt-0.5 truncate text-xs text-[#92a099]">
+                        {t.invoice.items[0]?.description} × {t.invoice.items[0]?.quantity}
                       </div>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <div className="font-mono-code text-lg font-semibold text-[#2bff6e]">
+                        ${(t.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </div>
                       <span
-                        className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono-code text-[11px] font-semibold ${
-                          t.stage === "CKB_RECEIPT_ANCHORED"
-                            ? "border-[#39ff14]/40 bg-[#39ff14]/12 text-[#39ff14]"
-                            : t.stage === "FIBER_HOLD_LOCKED"
-                              ? "border-sky-400/40 bg-sky-400/10 text-sky-300"
-                              : t.stage === "CANCELLED_REFUNDED"
-                                ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
-                                : "border-white/15 bg-white/5 text-[#b4c0b9]"
-                        }`}
+                        className={`mt-1 inline-block rounded-full border px-2.5 py-0.5 font-mono-code text-[10px] font-semibold ${pill.cls}`}
                       >
-                        {stageLabel(t.stage)}
+                        {pill.label}
                       </span>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
-                      <div className="flex items-center gap-3 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => downloadCommercialInvoice(t)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap text-[#b4c0b9] hover:text-white"
-                        >
-                          <Download className="h-3.5 w-3.5 shrink-0" />
-                          <span>{zh ? "商业发票" : "Invoice"}</span>
-                        </button>
-                        {t.ckbReceipt && (
-                          <a
-                            href={t.ckbReceipt.explorerUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 whitespace-nowrap text-[#2bff6e] hover:underline"
-                          >
-                            <span>{zh ? "链上回执" : "CKB Proof"}</span>
-                            <ExternalLink className="h-3 w-3 shrink-0" />
-                          </a>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-white/8 pt-2.5 font-mono-code text-[11px] text-[#92a099]">
+                    <span>
+                      SAFE {t.customsExportCode ?? "1039"} · {new Date(t.createdAt).toLocaleDateString()}
+                    </span>
+                    <span className="text-[#2bff6e] group-hover:underline">
+                      {zh ? "查看详情 →" : "Inspect card →"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {/* Inline Invoice Detail Card Overlay (No Page Navigation!) */}
+      {selectedTrade && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="sr-panel w-full max-w-lg rounded-2xl p-6">
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4">
+              <div>
+                <div className="font-mono-code text-xs text-[#2bff6e]">
+                  {selectedTrade.invoice.invoiceNumber} · SAFE {selectedTrade.customsExportCode ?? "1039"}
+                </div>
+                <h3 className="font-display mt-1 text-lg font-medium text-[#f5f8f6]">
+                  {selectedTrade.importerName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveInvoiceId(null)}
+                className="rounded-lg p-1.5 text-[#92a099] hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#92a099]">{zh ? "发票总额" : "Invoice Amount"}</span>
+                <span className="font-mono-code text-base font-semibold text-[#39ff14]">
+                  ${(selectedTrade.usdCents / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#92a099]">{zh ? "货物与数量" : "Goods"}</span>
+                <span className="text-right text-[#f5f8f6]">
+                  {selectedTrade.invoice.items[0]?.quantity}× {selectedTrade.invoice.items[0]?.description}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#92a099]">{zh ? "HS 编码 / 贸易条款" : "HS Code / Incoterms"}</span>
+                <span className="font-mono-code text-[#f5f8f6]">
+                  {selectedTrade.invoice.items[0]?.hsCode} · {selectedTrade.invoice.incoterms}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#92a099]">{zh ? "收款账户 / SWIFT" : "Beneficiary Account"}</span>
+                <span className="font-mono-code text-[#f5f8f6]">
+                  {selectedTrade.invoice.beneficiaryAccount} ({selectedTrade.invoice.beneficiarySwift})
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#92a099]">{zh ? "当前状态" : "Status"}</span>
+                <span className="font-mono-code text-[#2bff6e]">{statusPill(selectedTrade.stage).label}</span>
+              </div>
+              {selectedTrade.chinaPayout?.chatsReference && (
+                <div className="flex justify-between">
+                  <span className="text-[#92a099]">{zh ? "银行电汇号" : "Bank Reference"}</span>
+                  <span className="font-mono-code text-[#f5f8f6]">
+                    {selectedTrade.chinaPayout.chatsReference} ({selectedTrade.chinaPayout.adapter})
+                  </span>
+                </div>
+              )}
+              {selectedTrade.fiber && (
+                <div className="flex justify-between">
+                  <span className="text-[#92a099]">Fiber Hold Hash</span>
+                  <span className="font-mono-code text-[#b4c0b9]">
+                    {selectedTrade.fiber.paymentHash.slice(0, 18)}…
+                  </span>
+                </div>
+              )}
+              <div className="rounded-xl border border-white/8 bg-black/40 p-2.5 font-mono-code text-[11px] text-[#92a099] break-all">
+                blake2b-256: <span className="text-[#f5f8f6]">{selectedTrade.invoice.invoiceHash}</span>
+              </div>
+            </div>
+
+            {/* Inline Action Controls */}
+            <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
+              {(selectedTrade.stage === "FIBER_HOLD_LOCKED" ||
+                selectedTrade.stage === "CHINA_PAYOUT_SETTLED" ||
+                selectedTrade.stage === "FIBER_PREIMAGE_REVEALED") && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void handleRelease(selectedTrade.id)}
+                    className="sr-btn-neon flex-1 rounded-xl px-4 py-2.5 text-xs font-semibold"
+                  >
+                    {busy === `release:${selectedTrade.id}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>{zh ? "确认发货并释放美元" : "Confirm Dispatch & Release USD"}</span>
+                  </button>
+                  {selectedTrade.stage === "FIBER_HOLD_LOCKED" && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void handleCancel(selectedTrade.id)}
+                      className="sr-btn-ghost rounded-xl px-3 py-2.5 text-xs text-amber-200"
+                    >
+                      {busy === `cancel:${selectedTrade.id}` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      )}
+                      <span>{zh ? "退回" : "Refund"}</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => downloadCommercialInvoice(selectedTrade)}
+                className="sr-btn-ghost rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{zh ? "下载发票" : "Invoice"}</span>
+              </button>
+
+              {selectedTrade.ckbReceipt && (
+                <a
+                  href={selectedTrade.ckbReceipt.explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="sr-btn-ghost rounded-xl px-3.5 py-2.5 text-xs text-[#2bff6e]"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>{zh ? "CKB 凭证" : "CKB Proof"}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

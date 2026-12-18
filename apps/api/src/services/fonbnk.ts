@@ -42,7 +42,11 @@ function getDarajaConfig() {
     consumerKey.length >= 12 &&
     consumerSecret.length >= 12 &&
     !consumerKey.includes("replace_with") &&
-    !consumerSecret.includes("replace_with");
+    !consumerSecret.includes("replace_with") &&
+    !consumerKey.includes("paste_") &&
+    !consumerSecret.includes("paste_") &&
+    !consumerKey.includes("optional_") &&
+    !consumerSecret.includes("optional_");
   return { baseUrl, consumerKey, consumerSecret, shortCode, passkey, callbackUrl, hasRealCreds };
 }
 

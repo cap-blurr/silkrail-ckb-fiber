@@ -1,31 +1,26 @@
 /**
  * ARCHITECTURE:
- *   ROLE: Dedicated layout for the Wholesale Chinese Exporter portal (/exporter/*) with bilingual EN | 中文 navigation and role auth gate.
- *   CALLED BY: Next.js App Router for /exporter, /exporter/compliance, /exporter/payouts.
+ *   ROLE: Dedicated layout for the Wholesale Chinese Exporter portal (/exporter/*) with collapsible Navigation Drawer (Dashboard, Compliance & Invoices, USD Bank Payouts, Settings) and bilingual EN | 中文 toggle.
+ *   CALLED BY: Next.js App Router for /exporter/*.
  *   CALLS: PortalShell, RoleAuthGate, SilkRailContext.
- *   ASSETS & STATE: Gates exporter routes behind RoleAuthGate until exporter session is active; defaults to English with instant 简体中文 toggle.
+ *   ASSETS & STATE: Gates exporter routes behind RoleAuthGate; preserves English default with instant 简体中文 switch.
  *   SECURITY INVARIANT: Surfaces only exporter escrow tracking, SAFE 1039/0110 compliance documents, and clean HK/Mainland USD payouts.
  */
 
 "use client";
 
 import React, { Suspense } from "react";
-import { FileCheck2, Landmark, PackageCheck } from "lucide-react";
+import { FileCheck2, Landmark, PackageCheck, Settings } from "lucide-react";
 import { PortalShell, type PortalNavItem } from "../../components/PortalShell";
 import { RoleAuthGate } from "../../components/RoleAuthGate";
 import { useSilkRail } from "../../context/SilkRailContext";
 
 const EXPORTER_NAV: PortalNavItem[] = [
-  {
-    href: "/exporter",
-    labelEn: "Payments & Escrow",
-    labelZh: "货款与托管",
-    icon: PackageCheck,
-  },
+  { href: "/exporter", labelEn: "Dashboard", labelZh: "概览与货款", icon: PackageCheck },
   {
     href: "/exporter/compliance",
     labelEn: "Compliance & Invoices",
-    labelZh: "合规单据 (1039/0110)",
+    labelZh: "合规单据",
     icon: FileCheck2,
   },
   {
@@ -34,6 +29,7 @@ const EXPORTER_NAV: PortalNavItem[] = [
     labelZh: "美元银行汇款",
     icon: Landmark,
   },
+  { href: "/exporter/settings", labelEn: "Settings", labelZh: "账户设置", icon: Settings },
 ];
 
 export default function ExporterLayout({ children }: { children: React.ReactNode }) {

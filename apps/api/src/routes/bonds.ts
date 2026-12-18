@@ -15,7 +15,7 @@ import {
   issueMerchantBond,
   syncBondRepaymentOnchain,
 } from "../services/bond-service.js";
-import { computeCreditScore } from "../services/credit-engine.js";
+import { computeCreditScore, priceMerchantLoanTerms } from "../services/credit-engine.js";
 import { seededCohortService } from "../services/pool-allocator.js";
 import { streamSaleRepayment } from "../services/repayment-streamer.js";
 
@@ -43,6 +43,33 @@ bondsRouter.get("/", (_req, res) => {
   });
 });
 
+bondsRouter.post("/quote-terms", async (req, res) => {
+  try {
+    const credit = await computeCreditScore();
+    const body = (req.body ?? {}) as {
+      principalUsd?: number;
+      termWeeks?: number;
+      gracePeriodWeeks?: number;
+    };
+    const maxLimitUsdCents = credit.maxBondCapUsdCents;
+    const principalUsdCents = Math.min(
+      Math.max(10_000, Math.round((body.principalUsd ?? maxLimitUsdCents / 100 / 2) * 100)),
+      Math.max(10_000, maxLimitUsdCents),
+    );
+    const quote = priceMerchantLoanTerms({
+      pdPercent: credit.riskModel?.pdPercent ?? 4.2,
+      lgdPercent: credit.riskModel?.lgdPercent ?? 42.0,
+      principalUsdCents,
+      maxLimitUsdCents: Math.max(10_000, maxLimitUsdCents),
+      termWeeks: body.termWeeks ?? 10,
+      gracePeriodWeeks: body.gracePeriodWeeks ?? 2,
+    });
+    res.json({ quote, credit });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 bondsRouter.post("/issue", async (req, res) => {
   try {
     const body = (req.body ?? {}) as {
@@ -50,6 +77,8 @@ bondsRouter.post("/issue", async (req, res) => {
       principalUsdCents?: number;
       principalUsd?: number;
       couponBps?: number;
+      termWeeks?: number;
+      gracePeriodWeeks?: number;
     };
     let principalUsdCents: number | undefined;
     if (body.principalUsdCents !== undefined) {
@@ -72,6 +101,8 @@ bondsRouter.post("/issue", async (req, res) => {
       merchantName: body.merchantName,
       principalUsdCents,
       couponBps: body.couponBps,
+      termWeeks: body.termWeeks,
+      gracePeriodWeeks: body.gracePeriodWeeks,
     });
     res.status(201).json({ bond, treasury: traceStore.getTreasury() });
   } catch (err) {

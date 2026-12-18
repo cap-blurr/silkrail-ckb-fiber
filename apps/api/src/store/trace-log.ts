@@ -16,9 +16,12 @@ import type {
   BasketAllocationResult,
   FiberNodeRole,
   Hex32,
+  InvestorWalletState,
+  InvestorWalletTx,
   MerchantBondRecord,
   MerchantCheckoutEvent,
   MicroCouponStreamEvent,
+  PoolInvestmentRecord,
   PortalAccountProfile,
   PortalRole,
   ProtocolTreasuryLedger,
@@ -44,11 +47,33 @@ export interface PersistedState {
   liveBonds: MerchantBondRecord[];
   singleBondFundings: SingleBondFundingResult[];
   allocations: BasketAllocationResult[];
+  poolInvestments: PoolInvestmentRecord[];
+  investorWallet: InvestorWalletState;
   coupons: MicroCouponStreamEvent[];
   processedEvmTxHashes: string[];
   treasury: ProtocolTreasuryLedger;
   xrayEvents: XRayEvent[];
   accounts: StoredPortalAccount[];
+}
+
+function defaultInvestorWallet(): InvestorWalletState {
+  return {
+    availableSUsdCents: 2_500_000, // $25,000.00 testnet sUSD starting liquidity
+    totalDepositedSUsdCents: 2_500_000,
+    totalWithdrawnSUsdCents: 0,
+    ckbAddress: "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqt435c3epyrupsscfh3q2864z77f9959qcpz942l",
+    transactions: [
+      {
+        id: "wtx_init_seed",
+        timestamp: new Date().toISOString(),
+        type: "DEPOSIT",
+        amountSUsdCents: 2_500_000,
+        balanceAfterSUsdCents: 2_500_000,
+        ckbAddress: "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqt435c3epyrupsscfh3q2864z77f9959qcpz942l",
+        note: "Initial CKB Testnet sUSD funding deposit",
+      },
+    ],
+  };
 }
 
 function defaultTreasury(): ProtocolTreasuryLedger {
@@ -92,6 +117,14 @@ class TraceLogStore {
           liveBonds: raw.liveBonds ?? [],
           singleBondFundings: raw.singleBondFundings ?? [],
           allocations: raw.allocations ?? [],
+          poolInvestments: raw.poolInvestments ?? [],
+          investorWallet: raw.investorWallet
+            ? {
+                ...defaultInvestorWallet(),
+                ...raw.investorWallet,
+                transactions: raw.investorWallet.transactions ?? defaultInvestorWallet().transactions,
+              }
+            : defaultInvestorWallet(),
           coupons: raw.coupons ?? [],
           processedEvmTxHashes: raw.processedEvmTxHashes ?? [],
           treasury: t
@@ -125,6 +158,8 @@ class TraceLogStore {
       liveBonds: [],
       singleBondFundings: [],
       allocations: [],
+      poolInvestments: [],
+      investorWallet: defaultInvestorWallet(),
       coupons: [],
       processedEvmTxHashes: [],
       treasury: defaultTreasury(),
@@ -240,6 +275,67 @@ class TraceLogStore {
     this.state.allocations.unshift(allocation);
     this.save();
     return allocation;
+  }
+
+  getPoolInvestments(): PoolInvestmentRecord[] {
+    return this.state.poolInvestments;
+  }
+
+  addPoolInvestment(investment: PoolInvestmentRecord): PoolInvestmentRecord {
+    this.state.poolInvestments.unshift(investment);
+    this.save();
+    return investment;
+  }
+
+  getInvestorWallet(): InvestorWalletState {
+    return this.state.investorWallet;
+  }
+
+  mutateInvestorWallet(params: {
+    type: InvestorWalletTx["type"];
+    amountSUsdCents: number;
+    ckbAddress?: string;
+    txHash?: Hex32;
+    explorerUrl?: string;
+    note: string;
+  }): InvestorWalletState {
+    const w = this.state.investorWallet;
+    const amt = Math.round(params.amountSUsdCents);
+    if (amt <= 0) {
+      throw new Error("Wallet transaction amount must be positive.");
+    }
+    if (params.type === "WITHDRAW" || params.type === "POOL_INVEST") {
+      if (amt > w.availableSUsdCents) {
+        throw new Error(
+          `Insufficient sUSD balance ($${(w.availableSUsdCents / 100).toFixed(2)} available, need $${(amt / 100).toFixed(2)}). Deposit sUSD first.`,
+        );
+      }
+      w.availableSUsdCents -= amt;
+      if (params.type === "WITHDRAW") w.totalWithdrawnSUsdCents += amt;
+    } else {
+      w.availableSUsdCents += amt;
+      if (params.type === "DEPOSIT") w.totalDepositedSUsdCents += amt;
+    }
+    const addr = params.ckbAddress?.trim() || w.ckbAddress;
+    if (params.ckbAddress?.trim()) {
+      w.ckbAddress = addr;
+    }
+    w.transactions.unshift({
+      id: `wtx_${crypto.randomBytes(5).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+      type: params.type,
+      amountSUsdCents: amt,
+      balanceAfterSUsdCents: w.availableSUsdCents,
+      ckbAddress: addr,
+      txHash: params.txHash,
+      explorerUrl: params.explorerUrl,
+      note: params.note,
+    });
+    if (w.transactions.length > 200) {
+      w.transactions = w.transactions.slice(0, 200);
+    }
+    this.save();
+    return w;
   }
 
   getCoupons(): MicroCouponStreamEvent[] {

@@ -13,17 +13,23 @@ import type {
   CreditScoreBreakdown,
   CustomsExportCode,
   DeployedScriptsManifest,
+  InvestorPerformancePoint,
+  InvestorWalletState,
   MerchantBondRecord,
   MerchantCheckoutEvent,
   MicroCouponStreamEvent,
   PaymentCorridor,
+  PoolInvestmentRecord,
+  PoolReturnEstimate,
   PoolTranche,
+  PooledBondSummary,
   PortalAccountProfile,
   PortalRole,
   ProformaExtractionResult,
   ProtocolTreasuryLedger,
   RouteNode,
   SingleBondFundingResult,
+  SupplierFundingMode,
   TradeOrder,
   XRayEvent,
 } from "@silkrail/shared";
@@ -66,7 +72,11 @@ export interface ClusterHealth {
   aiModel?: string;
   adapters?: {
     zaiLive: boolean;
+    aiProvider?: string;
     airwallexLive: boolean;
+    mpesaLive?: boolean;
+    mpesaProvider?: string;
+    baseSepoliaRpcConfigured?: boolean;
   };
   corridors?: Record<
     PaymentCorridor,
@@ -115,6 +125,10 @@ export interface PoolsResponse {
   totalPrincipalUsdCents: number;
   maxSingleMerchantCapPct: number;
   architecture: string;
+  pooledBonds?: PooledBondSummary[];
+  investments?: PoolInvestmentRecord[];
+  wallet?: InvestorWalletState;
+  performanceSeries?: InvestorPerformancePoint[];
   tranches: Array<{
     id: PoolTranche;
     name: string;
@@ -186,6 +200,7 @@ export const api = {
     sweepPct?: number;
     evmTxHash?: string;
     bondId?: string;
+    simulateFailure?: boolean;
   }) =>
     req<{
       checkout: MerchantCheckoutEvent;
@@ -216,10 +231,13 @@ export const api = {
     usdAmount: number;
     hsCodeOverride?: string;
     incoterms?: "FOB Shenzhen" | "CIF Mombasa" | "CIF Lagos" | "EXW Hong Kong";
-    bankRail: BankRail;
+    bankRail?: BankRail;
     customsExportCode?: CustomsExportCode;
     beneficiaryAccount?: string;
     beneficiarySwift?: string;
+    fundingMode?: SupplierFundingMode;
+    walletAmountUsd?: number;
+    loanAmountUsd?: number;
     fundedByBondId?: string;
   }) => req<{ trade: TradeOrder }>("POST", "/api/trades", payload),
   triggerOnrampWebhook: (
@@ -252,12 +270,37 @@ export const api = {
       singleBondFundings: SingleBondFundingResult[];
       treasury: ProtocolTreasuryLedger;
     }>("GET", "/api/bonds"),
-  issueBond: (payload: { merchantName?: string; principalUsd?: number; couponBps?: number }) =>
+  issueBond: (payload: {
+    merchantName?: string;
+    principalUsd?: number;
+    couponBps?: number;
+    termWeeks?: number;
+    gracePeriodWeeks?: number;
+  }) =>
     req<{ bond: MerchantBondRecord; treasury: ProtocolTreasuryLedger }>(
       "POST",
       "/api/bonds/issue",
       payload,
     ),
+  quoteLoanTerms: (payload: {
+    principalUsd: number;
+    termWeeks: number;
+    gracePeriodWeeks?: number;
+  }) =>
+    req<{
+      quote: {
+        aprBps: number;
+        aprPct: number;
+        termWeeks: number;
+        gracePeriodWeeks: number;
+        activeRepaymentWeeks: number;
+        totalInterestUsdCents: number;
+        totalRepaymentUsdCents: number;
+        weeklyRepaymentUsdCents: number;
+        suggestedSweepPct: number;
+      };
+      credit: CreditScoreBreakdown;
+    }>("POST", "/api/bonds/quote-terms", payload),
   fundBond: (
     bondId: string,
     payload: { amountUsd: number; investorAddress?: string },
@@ -289,6 +332,24 @@ export const api = {
       payload,
     ),
   getPools: () => req<PoolsResponse>("GET", "/api/pools"),
+  estimatePoolReturn: (payload: { poolId: string; amountSUsd: number }) =>
+    req<{ pool: PooledBondSummary; estimate: PoolReturnEstimate }>(
+      "POST",
+      "/api/pools/estimate",
+      payload,
+    ),
+  investInPool: (payload: { poolId: string; amountSUsd: number; investorAddress?: string }) =>
+    req<{
+      investment: PoolInvestmentRecord;
+      wallet: InvestorWalletState;
+      pool: PooledBondSummary;
+      treasury: ProtocolTreasuryLedger;
+      performanceSeries: InvestorPerformancePoint[];
+    }>("POST", "/api/pools/invest", payload),
+  depositInvestorSUsd: (payload: { amountSUsd: number; ckbAddress?: string }) =>
+    req<{ wallet: InvestorWalletState }>("POST", "/api/pools/wallet/deposit", payload),
+  withdrawInvestorSUsd: (payload: { amountSUsd: number; ckbAddress?: string }) =>
+    req<{ wallet: InvestorWalletState }>("POST", "/api/pools/wallet/withdraw", payload),
   allocateBasket: (payload: {
     investorAddress?: string;
     amountUsd: number;
