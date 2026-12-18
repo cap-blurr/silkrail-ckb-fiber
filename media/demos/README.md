@@ -1,3 +1,6 @@
-# Demo Walkthroughs & Pitch Deck (Quest 2 — Questions 3 & 11)
+# Live Demo & Walkthrough Materials (Quest 2 - Questions 3 & 11)
 
-Store short demo GIFs, MP4 walkthrough clips (`< 25 MB`), pitch deck PDFs, or external YouTube/Loom links here via GitHub **Add file → Upload files**.
+- **Live Production Deployment (3-Node Fiber `v0.10.1` + CKB Public Testnet):** https://silkrail.duckdns.org
+- **Live Cluster Health Endpoint:** https://silkrail.duckdns.org/api/health
+- **Production Fiber Verification Guide:** [`docs/PROD_FIBER_TESTING_GUIDE.md`](../../docs/PROD_FIBER_TESTING_GUIDE.md)
+- **Live UI Screenshots:** [`media/screenshots/`](../screenshots/README.md)

@@ -13,5 +13,9 @@ Visual system diagrams documenting SilkRail's 4-loop architecture:
 - Direct file link: [`docs/architecture.jpg`](../../docs/architecture.jpg)
 - Full technical blueprint: [`docs/06_CLOSED_LOOP_ARCHITECTURE_AND_HK_PAYOUT_BLUEPRINT.md`](../../docs/06_CLOSED_LOOP_ARCHITECTURE_AND_HK_PAYOUT_BLUEPRINT.md)
 
-## Additional Diagrams
-Upload any additional sequence diagrams, Fiber topology captures, or workflow visuals directly into this folder via GitHub **Add file → Upload files**.
+## 2-Hop Fiber Hold Invoice & CKB L1 Sequence Diagram
+
+![2-Hop Fiber Hold Invoice & CKB L1 Sequence Flow](../../docs/fiber-hold-invoice-flow.jpg)
+
+- Direct file link: [`docs/fiber-hold-invoice-flow.jpg`](../../docs/fiber-hold-invoice-flow.jpg)
+- Full Fiber Use & System Design write-up: [`docs/FIBER_USE_AND_SYSTEM_DESIGN.md`](../../docs/FIBER_USE_AND_SYSTEM_DESIGN.md)

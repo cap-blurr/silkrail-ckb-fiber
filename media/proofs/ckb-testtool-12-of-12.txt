@@ -1,0 +1,32 @@
+$ cargo test --manifest-path contracts/Cargo.toml
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.85s
+     Running unittests src/lib.rs (contracts/target/debug/deps/merchant_bond_type)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (contracts/target/debug/deps/merchant_bond_type)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (contracts/target/debug/deps/tests)
+
+running 12 tests
+test tests::test_bond_exploit_pitfall_07_capacity_theft_on_repayment_rejected ... ok
+test tests::test_bond_exploit_pitfall_02_hostile_type_script_on_payment_output_rejected ... ok
+test tests::test_bond_exploit_pitfall_01_duplicate_receipt_cell_dep_and_overcap_rejected ... ok
+test tests::test_bond_exploit_pitfall_22_forged_receipt_data_shape_rejected ... ok
+test tests::test_receipt_exploit_append_only_mutation_rejected ... ok
+test tests::test_bond_exploit_pitfall_17_20_since_validation_and_honest_default_control ... ok
+test tests::test_receipt_exploit_pitfall_01_duplicate_payment_hash_rejected ... ok
+test tests::test_bond_honest_issuance_and_repayment_passes ... ok
+test tests::test_receipt_exploit_pitfall_03_23_truncated_witness_rejected ... ok
+test tests::test_receipt_exploit_pitfall_21_replayed_outpoint_rejected ... ok
+test tests::test_receipt_exploit_pitfall_18_bad_attestation_rejected ... ok
+test tests::test_receipt_honest_mint_passes ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s

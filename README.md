@@ -1,5 +1,7 @@
 # SilkRail: Africa-China Trade Settlement & Merchant Credit on CKB + Fiber Network
 
+> **Live Production Demo (3-Node Fiber `v0.10.1` + CKB Testnet):** https://silkrail.duckdns.org (`GET /api/health` for live cluster balances)
+>
 > **Stack:** Nervos CKB (Rust `no_std` RISC-V Type-ID Scripts) · Fiber Network (`fnn v0.10.1`) · `@ckb-ccc/*` · Express ESM · Next.js 15
 
 **SilkRail** converts African retail sales (Kenya M-Pesa / Nigeria Bank) into sub-250ms **Fiber Network** USD liquidity, settles Chinese factory orders via **multi-hop Fiber Hold Invoices**, anchors each trade as a **145B `TripleEntryReceiptCell`** on **CKB L1**, and underwrites **UTXO-native working-capital loans** that auto-repay from future sales.
@@ -28,7 +30,7 @@
 | **68B Bond + `BondShare` xUDT** | Loop 3 working-capital issuance | [`0x5cb96205...`](https://explorer.nervos.org/aggron/transaction/0x5cb96205fb7d2c1c529bc36df3d600f837dd7bb73d93d14b805f1ff6921b0042) |
 | **L1 `verify_update()` Sync** | Live on-chain bond repayment update | [`0xb0f9fd9a...`](https://explorer.nervos.org/aggron/transaction/0xb0f9fd9a3729a58cd9dfa6999be2e7f57b1955a04324772e7c532416e6d25fe0) |
 
-- **Security:** Both Rust scripts pass **12/12 `ckb-testtool` tests** covering honest controls and `LusoCryptoLabs/ckb-script-pitfalls` exploit classes (`#01, #02, #03, #07, #17, #18, #20, #21, #22, #23`).
+- **Security:** Both Rust scripts pass **12/12 `ckb-testtool` tests** covering honest controls and `LusoCryptoLabs/ckb-script-pitfalls` exploit classes (`#01, #02, #03, #07, #09, #17, #18, #20, #21, #22, #23`).
 - **Live vs. Sandbox:** All Fiber payments, Hold Invoices, and CKB L1 transactions run live on Testnet. External fiat/bank/LLM adapters (Fonbnk, Qadi, Airwallex, GLM-5.3-Flash) run live when API keys are set in `.env` and otherwise use explicitly badged sandbox adapters (see [`docs/WORKING_VS_SIMULATED.md`](./docs/WORKING_VS_SIMULATED.md)).
 - **Submission Media & Proofs:** Screenshots, market research visuals, diagrams, demo artifacts, and Testnet proof captures are hosted in [`media/`](./media/README.md) for CKBoost submission links.
 
