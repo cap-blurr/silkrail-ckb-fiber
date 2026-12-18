@@ -556,9 +556,15 @@ export async function investInPooledBond(params: {
   const client = getCkbClient();
   const poolIssuerSigner = getNodeSigner("hk-desk", client);
   const poolIssuerWallet = getPublicWallet("hk-desk");
-  const investorAddress =
-    params.investorAddress?.trim() || currentWallet.ckbAddress || getPublicWallet("merchant").address;
-  const { script: investorLock } = await ccc.Address.fromString(investorAddress, client);
+  const fallbackAddr = getPublicWallet("merchant").address;
+  let investorAddress = params.investorAddress?.trim() || currentWallet.ckbAddress?.trim() || fallbackAddr;
+  let investorLock: ccc.Script;
+  try {
+    ({ script: investorLock } = await ccc.Address.fromString(investorAddress, client));
+  } catch {
+    investorAddress = fallbackAddr;
+    ({ script: investorLock } = await ccc.Address.fromString(fallbackAddr, client));
+  }
 
   const poolBondShareType = await ccc.Script.fromKnownScript(
     client,

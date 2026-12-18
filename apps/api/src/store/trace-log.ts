@@ -61,7 +61,7 @@ function defaultInvestorWallet(): InvestorWalletState {
     availableSUsdCents: 2_500_000, // $25,000.00 testnet sUSD starting liquidity
     totalDepositedSUsdCents: 2_500_000,
     totalWithdrawnSUsdCents: 0,
-    ckbAddress: "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqt435c3epyrupsscfh3q2864z77f9959qcpz942l",
+    ckbAddress: "",
     transactions: [
       {
         id: "wtx_init_seed",
@@ -69,7 +69,7 @@ function defaultInvestorWallet(): InvestorWalletState {
         type: "DEPOSIT",
         amountSUsdCents: 2_500_000,
         balanceAfterSUsdCents: 2_500_000,
-        ckbAddress: "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqt435c3epyrupsscfh3q2864z77f9959qcpz942l",
+        ckbAddress: "CKB Testnet Vault",
         note: "Initial CKB Testnet sUSD funding deposit",
       },
     ],

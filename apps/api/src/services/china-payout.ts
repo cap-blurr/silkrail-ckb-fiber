@@ -216,7 +216,7 @@ export class AirwallexSandboxAdapter implements ChinaPayoutAdapter {
         transfer_method: compliance.paymentMethod,
         ...(isRailB ? { fee_paid_by: AIRWALLEX_SANDBOX_CONFIG.RAIL_B_FEE_PAID_BY } : {}),
         reason: "goods_trade",
-        reference: `${req.invoiceNumber} | HS ${req.hsCode} | ${req.invoiceHash.slice(0, 18)}`,
+        reference: `${req.invoiceNumber} HS ${req.hsCode}`.slice(0, 35),
         beneficiary: beneficiaryPayload.beneficiary,
       }),
       signal: AbortSignal.timeout(12_000),
@@ -477,7 +477,11 @@ export async function executeHkChinaPayout(
       const init = await airwallexAdapter.initiateUsdPayout(req);
       const status = await airwallexAdapter.getPayoutStatus(init.payoutRef);
       return { init, status };
-    } catch {
+    } catch (err) {
+      console.warn(
+        "[AirwallexSandboxAdapter] Falling back to SandboxChinaBankSimulator:",
+        err instanceof Error ? err.message : String(err),
+      );
       // Transparently fall back to SandboxChinaBankSimulator if Airwallex Sandbox HTTP errors
     }
   }
