@@ -1,7 +1,7 @@
 # SilkRail Express API Orchestrator (production container).
 # Wallet keys (/app/fiber-nodes) and runtime state (/app/apps/api/data) are
 # mounted at runtime — never baked into the image layer.
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl \

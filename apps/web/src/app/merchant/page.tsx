@@ -18,11 +18,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Loader2,
   ReceiptText,
   Smartphone,
+  Wallet,
 } from "lucide-react";
-import { CORRIDOR_CONFIG, type MerchantCheckoutEvent } from "@silkrail/shared";
+import { CORRIDOR_CONFIG, EVM_RELAYER_CONFIG, type MerchantCheckoutEvent } from "@silkrail/shared";
 import { useSilkRail } from "../../context/SilkRailContext";
 import { api } from "../../lib/api";
 
@@ -46,9 +48,80 @@ export default function MerchantDashboardPage() {
   const [sweepPct, setSweepPct] = useState(15);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [evmTxHash, setEvmTxHash] = useState("");
+  const [sendingUsdc, setSendingUsdc] = useState(false);
   const [latestCheckout, setLatestCheckout] = useState<MerchantCheckoutEvent | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleSendLiveBaseSepoliaUsdc() {
+    setError(null);
+    const eth = (
+      window as unknown as {
+        ethereum?: {
+          request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+        };
+      }
+    ).ethereum;
+    if (!eth) {
+      setError("No EVM browser wallet found. Install MetaMask or paste a Base Sepolia USDC txHash below.");
+      return;
+    }
+    setSendingUsdc(true);
+    try {
+      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
+      const from = accounts?.[0];
+      if (!from) throw new Error("No wallet account selected.");
+
+      const chainIdHex = "0x14a34"; // Base Sepolia (84532)
+      try {
+        await eth.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: chainIdHex }],
+        });
+      } catch (switchErr) {
+        const code = (switchErr as { code?: number })?.code;
+        if (code === 4902) {
+          await eth.request({
+            method: "wallet_addEthereumChain",
+            params: [
+              {
+                chainId: chainIdHex,
+                chainName: "Base Sepolia",
+                nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
+                rpcUrls: ["https://sepolia.base.org"],
+                blockExplorerUrls: ["https://sepolia.basescan.org"],
+              },
+            ],
+          });
+        } else {
+          throw switchErr;
+        }
+      }
+
+      // ERC-20 transfer(address to, uint256 amount): 0.10 USDC = 100,000 base units (6 decimals)
+      const toHex = EVM_RELAYER_CONFIG.DEFAULT_TREASURY_ADDRESS.toLowerCase()
+        .replace(/^0x/, "")
+        .padStart(64, "0");
+      const amountHex = (100_000n).toString(16).padStart(64, "0");
+      const data = `0xa9059cbb${toHex}${amountHex}`;
+
+      const txHash = (await eth.request({
+        method: "eth_sendTransaction",
+        params: [
+          {
+            from,
+            to: EVM_RELAYER_CONFIG.DEFAULT_USDC_CONTRACT,
+            data,
+          },
+        ],
+      })) as string;
+      setEvmTxHash(txHash);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingUsdc(false);
+    }
+  }
 
   const activeBond = liveBonds.find(
     (b) => b.status === 1 && b.repaidUsdCents < b.principalUsdCents,
@@ -321,12 +394,34 @@ export default function MerchantDashboardPage() {
                 </span>
               </button>
               {showAdvanced && (
-                <input
-                  value={evmTxHash}
-                  onChange={(e) => setEvmTxHash(e.target.value)}
-                  placeholder="0x... (leave blank for sandbox relayer proof)"
-                  className="sr-input font-mono-code mt-2"
-                />
+                <div className="mt-2.5 space-y-2 rounded-xl border border-white/10 bg-black/35 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#b4c0b9]">
+                      {zh
+                        ? "使用 Base Sepolia 测试网 USDC 触发真实链上中继验证"
+                        : "Broadcast real Base Sepolia Testnet USDC (0.10 USDC) to verify live via RPC"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sendingUsdc || busy}
+                      onClick={() => void handleSendLiveBaseSepoliaUsdc()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#39ff14]/45 bg-[#39ff14]/12 px-2.5 py-1 text-[11px] font-semibold text-[#39ff14] transition hover:bg-[#39ff14]/20"
+                    >
+                      {sendingUsdc ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Wallet className="h-3 w-3" />
+                      )}
+                      <span>{sendingUsdc ? "Confirm in MetaMask…" : "Send 0.10 Testnet USDC"}</span>
+                    </button>
+                  </div>
+                  <input
+                    value={evmTxHash}
+                    onChange={(e) => setEvmTxHash(e.target.value)}
+                    placeholder="0x... Base Sepolia USDC txHash (auto-filled above or paste manually)"
+                    className="sr-input font-mono-code text-xs"
+                  />
+                </div>
               )}
             </div>
 
@@ -413,6 +508,24 @@ export default function MerchantDashboardPage() {
                     <span className="font-mono-code text-[#b4c0b9]">
                       {displayedCheckout.onrampQuoteId.slice(0, 18)}
                     </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#92a099]">Base Sepolia USDC</span>
+                    {displayedCheckout.evmIngress.verifiedOnRpc ? (
+                      <a
+                        href={`https://sepolia.basescan.org/tx/${displayedCheckout.evmIngress.evmTxHash}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono-code inline-flex items-center gap-1 text-[#39ff14] hover:underline"
+                      >
+                        <span>LIVE ({displayedCheckout.evmIngress.usdcAmountDisplay} USDC)</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="font-mono-code text-[#b4c0b9]">
+                        Sandbox ({displayedCheckout.evmIngress.usdcAmountDisplay} USDC)
+                      </span>
+                    )}
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#92a099]">Fiber Payment Hash</span>

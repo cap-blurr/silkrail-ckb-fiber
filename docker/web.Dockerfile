@@ -1,5 +1,5 @@
 # SilkRail Next.js 15 4-Surface Web Application (production container).
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl \

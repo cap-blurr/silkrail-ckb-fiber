@@ -379,7 +379,7 @@ export default function MerchantPaySupplierPage() {
 
           {/* Supplier Quote Form */}
           <form onSubmit={handleCreateQuote} className="mt-5 space-y-4">
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5">
               <div>
                 <label className="mb-1 block text-xs text-[#b4c0b9]">Chinese Factory / Exporter</label>
                 <input
@@ -454,10 +454,10 @@ export default function MerchantPaySupplierPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5">
               <div>
                 <label className="mb-1 block text-xs text-[#b4c0b9]">Importer Name &amp; KRA PIN</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     value={importerName}
                     onChange={(e) => setImporterName(e.target.value)}
@@ -472,7 +472,7 @@ export default function MerchantPaySupplierPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs text-[#b4c0b9]">Beneficiary Account &amp; SWIFT</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     value={beneficiaryAccount}
                     onChange={(e) => setBeneficiaryAccount(e.target.value)}

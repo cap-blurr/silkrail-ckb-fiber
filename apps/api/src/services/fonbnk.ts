@@ -26,6 +26,64 @@ function getFonbnkConfig() {
   return { baseUrl, clientId, clientSecret, hasRealCreds };
 }
 
+function getDarajaConfig() {
+  const baseUrl = (process.env.DARAJA_BASE_URL || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+  const consumerKey = (process.env.DARAJA_CONSUMER_KEY || "").trim();
+  const consumerSecret = (process.env.DARAJA_CONSUMER_SECRET || "").trim();
+  const shortCode = (process.env.DARAJA_SHORTCODE || "174379").trim();
+  const passkey = (
+    process.env.DARAJA_PASSKEY ||
+    "bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919"
+  ).trim();
+  const callbackUrl = (
+    process.env.DARAJA_CALLBACK_URL || "https://silkrail.duckdns.org/api/health"
+  ).trim();
+  const hasRealCreds =
+    consumerKey.length >= 12 &&
+    consumerSecret.length >= 12 &&
+    !consumerKey.includes("replace_with") &&
+    !consumerSecret.includes("replace_with");
+  return { baseUrl, consumerKey, consumerSecret, shortCode, passkey, callbackUrl, hasRealCreds };
+}
+
+function getIntaSendConfig() {
+  const secretKey = (process.env.INTASEND_SECRET_KEY || "").trim();
+  const isLiveKey = secretKey.startsWith("ISSecretKey_live_");
+  const baseUrl = (
+    process.env.INTASEND_BASE_URL ||
+    (isLiveKey ? "https://payment.intasend.com" : "https://sandbox.intasend.com")
+  ).replace(/\/+$/, "");
+  const hasRealCreds =
+    secretKey.length >= 18 &&
+    !secretKey.includes("replace_with") &&
+    !secretKey.includes("optional_");
+  return { baseUrl, secretKey, isLiveKey, hasRealCreds };
+}
+
+export function getKenyaMpesaAdapterStatus() {
+  const fonbnk = getFonbnkConfig();
+  const daraja = getDarajaConfig();
+  const intasend = getIntaSendConfig();
+  const activeProvider = intasend.hasRealCreds
+    ? "INTASEND"
+    : daraja.hasRealCreds
+      ? "SAFARICOM_DARAJA"
+      : fonbnk.hasRealCreds
+        ? "FONBNK"
+        : "SANDBOX_FALLBACK";
+  return {
+    live: activeProvider !== "SANDBOX_FALLBACK",
+    activeProvider,
+  };
+}
+
+function normalizeKenyaPhone254(raw?: string): string {
+  const digits = (raw || "254708374149").replace(/\D/g, "");
+  if (digits.startsWith("254") && digits.length === 12) return digits;
+  if (digits.startsWith("0") && digits.length === 10) return `254${digits.slice(1)}`;
+  return "254708374149";
+}
+
 export function computeFonbnkSignature(
   timestamp: string,
   endpoint: string,
@@ -43,9 +101,144 @@ export async function createKenyaFonbnkQuote(
   mpesaPhone?: string,
 ): Promise<FiatOnrampRecord> {
   const { baseUrl, clientId, clientSecret, hasRealCreds } = getFonbnkConfig();
+  const daraja = getDarajaConfig();
+  const intasend = getIntaSendConfig();
   const kesAmount = Math.round((usdCents / 100) * DEFAULT_KES_PER_USD);
   const baseUsdcAmount = (usdCents / 100).toFixed(2);
   const stkPushPromptRef = `STK-MPESA-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+
+  // Priority 1: Live IntaSend M-Pesa STK Push (works in both sandbox & live Kenya Safaricom!)
+  if (intasend.hasRealCreds) {
+    try {
+      const phone254 = normalizeKenyaPhone254(mpesaPhone);
+      const demoStkKes = intasend.isLiveKey ? Math.min(kesAmount, 10) : kesAmount;
+      const resp = await fetch(`${intasend.baseUrl}/api/v1/payment/mpesa-stk-push/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${intasend.secretKey}`,
+        },
+        body: JSON.stringify({
+          amount: Math.max(1, demoStkKes),
+          phone_number: phone254,
+          api_ref: `silkrail-${crypto.randomBytes(4).toString("hex")}`,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (resp.ok) {
+        const json = (await resp.json()) as Record<string, unknown>;
+        const inv = (json.invoice as Record<string, unknown>) ?? json;
+        const invoiceId = String(inv.invoice_id ?? json.id ?? `is_${crypto.randomBytes(4).toString("hex")}`);
+        const record: FiatOnrampRecord = {
+          provider: "FONBNK",
+          corridor: "KE_MPESA",
+          quoteId: `intasend_${invoiceId}`,
+          orderId: invoiceId,
+          rail: "ke_safaricom_mpesa",
+          institution: intasend.isLiveKey
+            ? "Safaricom M-Pesa STK Push (IntaSend Live)"
+            : "Safaricom M-Pesa STK Push (IntaSend Sandbox)",
+          localCurrency: "KES",
+          localAmount: kesAmount,
+          fxRatePerUsd: DEFAULT_KES_PER_USD,
+          badge: "LIVE_TESTNET",
+          baseUsdcAmount,
+          treasuryWalletAddress: TREASURY_BASE_WALLET,
+          stkPushPromptRef: invoiceId,
+          webhookEventType: "fonbnk.order_completed",
+          rawResponse: json,
+        };
+        traceStore.emitXRay({
+          type: "ONRAMP_QUOTE",
+          badge: "LIVE_TESTNET",
+          title: `Live M-Pesa STK Push Triggered via IntaSend (${invoiceId})`,
+          summary: `KES ${kesAmount.toLocaleString()} -> ${baseUsdcAmount} Base USDC (${phone254})`,
+          payload: { provider: "INTASEND", invoiceId, phone254, kesAmount, baseUsdcAmount, raw: json },
+        });
+        return record;
+      }
+    } catch {
+      // Fall through to Daraja / Fonbnk / fallback
+    }
+  }
+
+  // Priority 2: Live Safaricom Daraja M-Pesa Express STK Push API
+  if (daraja.hasRealCreds) {
+    try {
+      const auth = Buffer.from(`${daraja.consumerKey}:${daraja.consumerSecret}`).toString("base64");
+      const tokResp = await fetch(
+        `${daraja.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+        {
+          headers: { Authorization: `Basic ${auth}` },
+          signal: AbortSignal.timeout(8_000),
+        },
+      );
+      if (tokResp.ok) {
+        const tokJson = (await tokResp.json()) as { access_token?: string };
+        if (tokJson.access_token) {
+          const now = new Date();
+          const pad = (n: number) => String(n).padStart(2, "0");
+          const timestamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+          const password = Buffer.from(`${daraja.shortCode}${daraja.passkey}${timestamp}`).toString("base64");
+          const phone254 = normalizeKenyaPhone254(mpesaPhone);
+          const stkResp = await fetch(`${daraja.baseUrl}/mpesa/stkpush/v1/processrequest`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${tokJson.access_token}`,
+            },
+            body: JSON.stringify({
+              BusinessShortCode: daraja.shortCode,
+              Password: password,
+              Timestamp: timestamp,
+              TransactionType: "CustomerPayBillOnline",
+              Amount: Math.max(1, Math.min(kesAmount, 1000)),
+              PartyA: phone254,
+              PartyB: daraja.shortCode,
+              PhoneNumber: phone254,
+              CallBackURL: daraja.callbackUrl,
+              AccountReference: "SilkRailPOS",
+              TransactionDesc: "SilkRail Counter Checkout",
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (stkResp.ok) {
+            const json = (await stkResp.json()) as Record<string, unknown>;
+            const checkoutReqId = String(
+              json.CheckoutRequestID ?? `daraja_${crypto.randomBytes(4).toString("hex")}`,
+            );
+            const record: FiatOnrampRecord = {
+              provider: "FONBNK",
+              corridor: "KE_MPESA",
+              quoteId: checkoutReqId,
+              orderId: String(json.MerchantRequestID ?? checkoutReqId),
+              rail: "ke_safaricom_mpesa",
+              institution: "Safaricom Daraja M-Pesa STK Push",
+              localCurrency: "KES",
+              localAmount: kesAmount,
+              fxRatePerUsd: DEFAULT_KES_PER_USD,
+              badge: "LIVE_TESTNET",
+              baseUsdcAmount,
+              treasuryWalletAddress: TREASURY_BASE_WALLET,
+              stkPushPromptRef: checkoutReqId,
+              webhookEventType: "fonbnk.order_completed",
+              rawResponse: json,
+            };
+            traceStore.emitXRay({
+              type: "ONRAMP_QUOTE",
+              badge: "LIVE_TESTNET",
+              title: `Live Safaricom Daraja M-Pesa STK Push (${checkoutReqId})`,
+              summary: `KES ${kesAmount.toLocaleString()} -> ${baseUsdcAmount} Base USDC via Safaricom Daraja`,
+              payload: { provider: "SAFARICOM_DARAJA", checkoutReqId, kesAmount, baseUsdcAmount, raw: json },
+            });
+            return record;
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
 
   if (hasRealCreds) {
     try {

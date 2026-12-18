@@ -20,7 +20,7 @@ export default function InvestorBondsPage() {
   const { lang, loading, pools, refreshAll } = useSilkRail();
   const zh = lang === "zh";
 
-  const [filter, setFilter] = useState<"ALL" | "LIVE" | "A" | "B" | "C">("ALL");
+  const [filter, setFilter] = useState<"ALL" | "LIVE" | "A" | "B" | "C">("LIVE");
   const [fundAmountUsd, setFundAmountUsd] = useState(500);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -162,8 +162,8 @@ export default function InvestorBondsPage() {
                         <div className="text-xs text-[#92a099]">{b.location}</div>
                       </td>
                       <td className="px-5 py-3.5 text-xs text-[#b4c0b9]">{b.hsFocus}</td>
-                      <td className="px-5 py-3.5">
-                        <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono-code text-xs text-[#f5f8f6]">
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <span className="inline-block whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono-code text-xs text-[#f5f8f6]">
                           {b.creditScore} · T{b.tier}
                         </span>
                       </td>

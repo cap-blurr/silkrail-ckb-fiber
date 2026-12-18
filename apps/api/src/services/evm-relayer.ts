@@ -80,16 +80,30 @@ export async function verifyOrRecordEvmUsdcIngress(params: {
     }
 
     try {
-      const [receipt, latestBlockHex] = await Promise.all([
-        evmRpcCall<RpcReceipt | null>(rpcUrl, "eth_getTransactionReceipt", [normalizedHash]),
-        evmRpcCall<string>(rpcUrl, "eth_blockNumber", []),
-      ]);
+      let receipt: RpcReceipt | null = null;
+      let latestBlockHex: string | null = null;
+      let confirmations = 0;
+
+      // Base Sepolia mines every ~2s; poll briefly if a freshly sent tx has 0-1 confirmations
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const [r, b] = await Promise.all([
+          evmRpcCall<RpcReceipt | null>(rpcUrl, "eth_getTransactionReceipt", [normalizedHash]),
+          evmRpcCall<string>(rpcUrl, "eth_blockNumber", []),
+        ]);
+        receipt = r;
+        latestBlockHex = b;
+        if (receipt && receipt.status === "0x1" && receipt.blockNumber && latestBlockHex) {
+          const txBlock = BigInt(receipt.blockNumber);
+          const latestBlock = BigInt(latestBlockHex);
+          confirmations = Number(latestBlock >= txBlock ? latestBlock - txBlock + 1n : 0n);
+          if (confirmations >= EVM_RELAYER_CONFIG.REQUIRED_CONFIRMATIONS) break;
+        }
+        if (attempt < 5) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
 
       if (receipt && receipt.status === "0x1" && receipt.blockNumber && latestBlockHex) {
-        const txBlock = BigInt(receipt.blockNumber);
-        const latestBlock = BigInt(latestBlockHex);
-        const confirmations = Number(latestBlock >= txBlock ? latestBlock - txBlock + 1n : 0n);
-
         const transferLog = receipt.logs.find((log) => {
           if (log.address.toLowerCase() !== usdcContract) return false;
           if (!log.topics[0] || log.topics[0].toLowerCase() !== ERC20_TRANSFER_TOPIC) return false;
@@ -125,7 +139,8 @@ export async function verifyOrRecordEvmUsdcIngress(params: {
             title: `Live Base Sepolia USDC Transfer Verified (${usdcDisplay} USDC -> ${params.scaledFiberSUsd} sUSD)`,
             summary: `Confirmed ERC-20 Transfer (${confirmations} blocks) on ${EVM_RELAYER_CONFIG.NETWORK_NAME} for quote ${params.onrampQuoteId}`,
             txHash: normalizedHash,
-            payload: { ...proof },
+            explorerUrl: `https://sepolia.basescan.org/tx/${normalizedHash}`,
+            payload: { ...proof, explorerUrl: `https://sepolia.basescan.org/tx/${normalizedHash}` },
           });
 
           return proof;

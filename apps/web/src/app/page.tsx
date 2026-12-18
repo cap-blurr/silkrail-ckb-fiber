@@ -14,6 +14,7 @@ import Link from "next/link";
 import { Activity, ArrowRight, Pause, Play } from "lucide-react";
 import { BlackGalaxyBackdrop } from "../components/BlackGalaxyBackdrop";
 import { BraidedSilkCanvas } from "../components/BraidedSilkCanvas";
+import { HeroEarthSilkCanvas } from "../components/HeroEarthSilkCanvas";
 import { useSilkRail } from "../context/SilkRailContext";
 
 const BEAT_IDS: [string, string, string] = [
@@ -129,10 +130,10 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Hero Section (Modular, clean, Africa–China macro positioning) */}
-      <section className="mx-auto max-w-6xl px-5 pb-4 pt-12 sm:px-7 sm:pt-16">
-        <div className="grid grid-cols-1 items-end gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+      {/* Hero Section (Modular, clean, Africa–China macro positioning + Starry Black/Neon Earth & Braided Silk Rings) */}
+      <section className="mx-auto max-w-6xl px-5 pb-4 pt-10 sm:px-7 sm:pt-14">
+        <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-8">
+          <div className="lg:col-span-6">
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#39ff14]/30 bg-[#39ff14]/10 px-3 py-1 font-mono-code text-xs text-[#2bff6e]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#39ff14]" />
               <span>
@@ -141,20 +142,17 @@ export default function LandingPage() {
                   : "AFRICA ↔ CHINA · CLOSED-LOOP TRADE SETTLEMENT & WORKING CAPITAL"}
               </span>
             </div>
-            <h1 className="font-display text-4xl font-medium leading-[1.04] tracking-tight text-[#f5f8f6] sm:text-5xl lg:text-[3.6rem]">
+            <h1 className="font-display text-4xl font-medium leading-[1.04] tracking-tight text-[#f5f8f6] sm:text-5xl lg:text-[3.35rem]">
               {zh
                 ? "面向非中贸易的合规美元直结与周转资金闭环。"
                 : "Direct USD settlement and working capital for Africa–China trade."}
             </h1>
-          </div>
-
-          <div className="lg:col-span-5">
-            <p className="text-base leading-relaxed text-[#b4c0b9]">
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-[#b4c0b9]">
               {zh
                 ? "非洲商户凭真实零售流水解锁补货融资，中国出口工厂经香港直收合规美元电汇，短期债券投资人从每日收银自动回款。"
                 : "African merchants unlock restocking credit from verified daily sales, Chinese factories receive clean USD wires via Hong Kong, and short-term bondholders are repaid automatically at checkout."}
             </p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               <a href="#for-you" className="sr-btn-neon rounded-full px-5 py-2.5 text-sm">
                 <span>{zh ? "选择您的工作台" : "Choose your portal"}</span>
                 <ArrowRight className="h-4 w-4" />
@@ -172,6 +170,10 @@ export default function LandingPage() {
                 </span>
               </button>
             </div>
+          </div>
+
+          <div className="lg:col-span-6">
+            <HeroEarthSilkCanvas paused={paused} zh={zh} />
           </div>
         </div>
 

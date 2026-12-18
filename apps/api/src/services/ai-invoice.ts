@@ -90,6 +90,42 @@ const HS_CODE_REGEX = /^\d{4}\.\d{2}\.\d{2}$/;
 const SWIFT_REGEX = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
 
 export function getZaiConfig() {
+  const openRouterKey = (
+    process.env.OPENROUTER_GLM_KEY ||
+    process.env.OPENROUTER_API_KEY ||
+    ""
+  ).trim();
+  const hasOpenRouterKey =
+    openRouterKey.length >= 16 &&
+    !openRouterKey.includes("optional_") &&
+    !openRouterKey.includes("replace_with");
+
+  const directKey = (process.env.GLM_API_KEY || process.env.ZAI_API_KEY || "").trim();
+  const hasDirectKey =
+    directKey.length >= 16 &&
+    !directKey.includes("optional_") &&
+    !directKey.includes("replace_with");
+
+  if (hasOpenRouterKey) {
+    const rawBaseUrl = (
+      process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1"
+    ).replace(/\/+$/, "");
+    const completionsUrl = rawBaseUrl.endsWith("/chat/completions")
+      ? rawBaseUrl
+      : `${rawBaseUrl}/chat/completions`;
+    const model = (process.env.OPENROUTER_GLM_MODEL || "z-ai/glm-5.3-flash").trim();
+    const visionModel = (process.env.OPENROUTER_VISION_MODEL || model).trim();
+    return {
+      provider: "openrouter" as const,
+      baseUrl: rawBaseUrl,
+      completionsUrl,
+      apiKey: openRouterKey,
+      model,
+      visionModel,
+      hasRealKey: true,
+    };
+  }
+
   const rawBaseUrl = (
     process.env.GLM_BASE_URL ||
     process.env.ZAI_BASE_URL ||
@@ -98,18 +134,21 @@ export function getZaiConfig() {
   const completionsUrl = rawBaseUrl.endsWith("/chat/completions")
     ? rawBaseUrl
     : `${rawBaseUrl}/chat/completions`;
-  const apiKey = (process.env.GLM_API_KEY || process.env.ZAI_API_KEY || "").trim();
   const model = (
     process.env.GLM_MODEL ||
     process.env.ZAI_MODEL ||
     AI_MODEL_CONFIG.DEFAULT_MODEL
   ).trim();
   const visionModel = (process.env.GLM_VISION_MODEL || model).trim();
-  const hasRealKey =
-    apiKey.length >= 16 &&
-    !apiKey.includes("optional_") &&
-    !apiKey.includes("replace_with");
-  return { baseUrl: rawBaseUrl, completionsUrl, apiKey, model, visionModel, hasRealKey };
+  return {
+    provider: "zai" as const,
+    baseUrl: rawBaseUrl,
+    completionsUrl,
+    apiKey: directKey,
+    model,
+    visionModel,
+    hasRealKey: hasDirectKey,
+  };
 }
 
 export function inferHsCode(description: string): string {
@@ -426,22 +465,31 @@ async function callGlmChatCompletions(
   messages: Array<{ role: "system" | "user"; content: unknown }>,
   useVision = false,
 ): Promise<Record<string, unknown> | null> {
-  const { completionsUrl, apiKey, model, visionModel, hasRealKey } = getZaiConfig();
+  const { provider, completionsUrl, apiKey, model, visionModel, hasRealKey } = getZaiConfig();
   if (!hasRealKey) return null;
 
-  try {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (provider === "openrouter") {
+    headers["HTTP-Referer"] = process.env.CORS_ORIGIN || "https://silkrail.duckdns.org";
+    headers["X-Title"] = "SilkRail";
+  }
+
+  const attempt = async (
+    payloadMessages: Array<{ role: "system" | "user"; content: unknown }>,
+    modelId: string,
+  ): Promise<Record<string, unknown> | null> => {
     const resp = await fetch(completionsUrl, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
-        model: useVision ? visionModel : model,
+        model: modelId,
         temperature: 0,
-        messages,
+        messages: payloadMessages,
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(25_000),
     });
     if (!resp.ok) return null;
     const json = (await resp.json()) as {
@@ -450,6 +498,26 @@ async function callGlmChatCompletions(
     const content = json.choices?.[0]?.message?.content;
     if (!content) return null;
     return extractJsonObject(content);
+  };
+
+  try {
+    const result = await attempt(messages, useVision ? visionModel : model);
+    if (result) return result;
+    // If multimodal image array was rejected by a text-only OpenRouter route, retry with text part only
+    if (useVision && provider === "openrouter") {
+      const textOnlyMessages = messages.map((m) => {
+        if (Array.isArray(m.content)) {
+          const textPart = (m.content as Array<{ type?: string; text?: string }>)
+            .filter((p) => p.type === "text" && p.text)
+            .map((p) => p.text)
+            .join("\n");
+          return { role: m.role, content: textPart || "Extract invoice JSON." };
+        }
+        return m;
+      });
+      return await attempt(textOnlyMessages, model);
+    }
+    return null;
   } catch {
     return null;
   }

@@ -15,6 +15,7 @@ import { getZaiConfig } from "./services/ai-invoice.js";
 import { getAirwallexConfig } from "./services/china-payout.js";
 import { loadDeployedScripts, loadPublicWallets } from "./services/ckb-env.js";
 import { fiberOrchestrator } from "./services/fiber-orchestrator.js";
+import { getKenyaMpesaAdapterStatus } from "./services/fonbnk.js";
 import { traceStore } from "./store/trace-log.js";
 import { accountsRouter } from "./routes/accounts.js";
 import { bondsRouter } from "./routes/bonds.js";
@@ -57,6 +58,9 @@ app.get("/api/health", async (_req, res) => {
     const wallets = loadPublicWallets();
     const zai = getZaiConfig();
     const airwallex = getAirwallexConfig();
+    const mpesa = getKenyaMpesaAdapterStatus();
+    const baseRpcUrl = (process.env.BASE_SEPOLIA_RPC_URL || "").trim();
+    const baseRpcCustom = Boolean(baseRpcUrl && !baseRpcUrl.includes("sepolia.base.org"));
     res.json({
       ok: true,
       service: "silkrail-api",
@@ -64,7 +68,11 @@ app.get("/api/health", async (_req, res) => {
       aiModel: zai.model || AI_MODEL_CONFIG.DEFAULT_MODEL,
       adapters: {
         zaiLive: zai.hasRealKey,
+        aiProvider: zai.hasRealKey ? zai.provider : "deterministic-fallback",
         airwallexLive: airwallex.hasRealCreds,
+        mpesaLive: mpesa.live,
+        mpesaProvider: mpesa.activeProvider,
+        baseSepoliaRpcConfigured: baseRpcCustom || Boolean(baseRpcUrl),
       },
       corridors: {
         KE_MPESA: {
