@@ -11,8 +11,23 @@ import { Router } from "express";
 import type { PaymentCorridor } from "@silkrail/shared";
 import { traceStore } from "../store/trace-log.js";
 import { processMerchantCheckout } from "../services/checkout-service.js";
+import { recordDarajaCallback } from "../services/fonbnk.js";
 
 export const checkoutsRouter = Router();
+
+checkoutsRouter.post("/daraja-callback", (req, res) => {
+  const rec = recordDarajaCallback((req.body ?? {}) as Record<string, unknown>);
+  if (rec) {
+    traceStore.emitXRay({
+      type: "ONRAMP_QUOTE",
+      badge: "LIVE_TESTNET",
+      title: `Safaricom Daraja STK Callback (ResultCode ${rec.resultCode})`,
+      summary: `${rec.checkoutRequestId} · ${rec.resultDesc}${rec.mpesaReceiptNumber ? ` (${rec.mpesaReceiptNumber})` : ""}`,
+      payload: { ...rec },
+    });
+  }
+  res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+});
 
 checkoutsRouter.get("/", (_req, res) => {
   res.json({
@@ -33,6 +48,7 @@ checkoutsRouter.post("/", async (req, res) => {
       evmTxHash?: string;
       bondId?: string;
       simulateFailure?: boolean;
+      waitForStk?: boolean;
     };
     const result = await processMerchantCheckout(body);
     res.status(201).json({

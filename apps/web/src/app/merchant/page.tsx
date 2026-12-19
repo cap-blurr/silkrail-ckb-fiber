@@ -38,8 +38,8 @@ export default function MerchantDashboardPage() {
   const { lang, sessions, checkouts, liveBonds, health, refreshAll } = useSilkRail();
   const zh = lang === "zh";
 
-  const [customerPhone, setCustomerPhone] = useState("+254708374149");
-  const [skuDescription, setSkuDescription] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("+254743931827");
+  const [skuDescription, setSkuDescription] = useState("iPhone 16 Pro Max 256GB");
   const [kesAmount, setKesAmount] = useState<number>(15500);
   const [showUsdcProof, setShowUsdcProof] = useState(false);
   const [evmTxHash, setEvmTxHash] = useState("");
@@ -149,6 +149,7 @@ export default function MerchantDashboardPage() {
         customerPhone: trimmedPhone,
         evmTxHash: evmTxHash.trim() || undefined,
         simulateFailure,
+        waitForStk: !simulateFailure,
       });
       setSessionResult(checkout);
       if (checkout.status !== "FAILED") {
@@ -292,8 +293,8 @@ export default function MerchantDashboardPage() {
             <span>
               {busy === "prompt"
                 ? zh
-                  ? "正在推送 M-Pesa 并清算 sUSD…"
-                  : "Sending M-Pesa prompt & settling sUSD…"
+                  ? "正在等待手机 M-Pesa 确认并清算 sUSD…"
+                  : `Waiting for M-Pesa confirmation on ${customerPhone}…`
                 : zh
                   ? `发起收款 · KES ${safeKesAmount.toLocaleString()}`
                   : `Send M-Pesa Prompt · KES ${safeKesAmount.toLocaleString()}`}

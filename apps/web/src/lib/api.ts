@@ -201,6 +201,7 @@ export const api = {
     evmTxHash?: string;
     bondId?: string;
     simulateFailure?: boolean;
+    waitForStk?: boolean;
   }) =>
     req<{
       checkout: MerchantCheckoutEvent;

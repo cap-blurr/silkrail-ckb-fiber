@@ -21,6 +21,7 @@ import {
 import { traceStore } from "../store/trace-log.js";
 import { verifyOrRecordEvmUsdcIngress } from "./evm-relayer.js";
 import { fiberOrchestrator } from "./fiber-orchestrator.js";
+import { waitForDarajaStkConfirmation } from "./fonbnk.js";
 import { createCorridorQuote } from "./onramp-router.js";
 import { computeYieldWaterfall } from "./waterfall-engine.js";
 
@@ -40,6 +41,7 @@ export async function processMerchantCheckout(params: {
   evmTxHash?: string;
   bondId?: string;
   simulateFailure?: boolean;
+  waitForStk?: boolean;
 }): Promise<{ checkout: MerchantCheckoutEvent; coupon?: MicroCouponStreamEvent }> {
   const corridor: PaymentCorridor = params.corridor === "NG_BANK" ? "NG_BANK" : "KE_MPESA";
   const cfg = CORRIDOR_CONFIG[corridor];
@@ -69,10 +71,20 @@ export async function processMerchantCheckout(params: {
     mpesaPhone: params.customerPhone,
   });
 
+  // If waitForStk is requested on a real Daraja STK Push, poll Safaricom callback/query until confirmed or cancelled
+  let stkFailedReason: string | null = null;
+  if (!params.simulateFailure && params.waitForStk && onramp.quoteId.startsWith("ws_CO_")) {
+    const stkResult = await waitForDarajaStkConfirmation(onramp.quoteId, 28_000);
+    if (stkResult.failed) {
+      stkFailedReason = stkResult.resultDesc;
+    }
+  }
+
   // Explicit Failed Payment Path (customer cancelled PIN, insufficient M-Pesa balance, or STK timeout):
   // Zero USDC->sUSD conversion, zero loan deduction, zero Fiber settlement, and NO receipt generated!
-  if (params.simulateFailure) {
+  if (params.simulateFailure || stkFailedReason) {
     const failureReason =
+      stkFailedReason ||
       "M-Pesa STK Push declined by customer (ResultCode 1032: Request cancelled or insufficient M-Pesa balance). Zero funds settled or deducted.";
     const zeroWaterfall = {
       grossSaleUsdCents: grossUsdCents,
