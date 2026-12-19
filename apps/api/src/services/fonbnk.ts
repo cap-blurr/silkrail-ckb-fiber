@@ -89,7 +89,7 @@ function getDarajaConfig() {
 
 export async function waitForDarajaStkConfirmation(
   checkoutRequestId: string,
-  timeoutMs = 28_000,
+  timeoutMs = 45_000,
 ): Promise<{ confirmed: boolean; failed: boolean; resultDesc: string; mpesaReceiptNumber?: string }> {
   const daraja = getDarajaConfig();
   if (!daraja.hasRealCreds || !checkoutRequestId.startsWith("ws_CO_")) {
@@ -110,6 +110,9 @@ export async function waitForDarajaStkConfirmation(
   } catch {
     // Continue polling callback map
   }
+
+  // Give the phone handset 4 seconds to receive the STK prompt before first query
+  await new Promise((r) => setTimeout(r, 4000));
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -156,19 +159,26 @@ export async function waitForDarajaStkConfirmation(
           const qj = (await qResp.json()) as { ResultCode?: string | number; ResultDesc?: string };
           if (qj.ResultCode !== undefined && qj.ResultCode !== null && String(qj.ResultCode) !== "") {
             const code = Number(qj.ResultCode);
-            if (code === 0) {
+            const desc = String(qj.ResultDesc ?? "");
+            // 4999 / "still under processing" = user has not finished entering PIN yet -> keep polling!
+            const isStillPending =
+              code === 4999 ||
+              Number.isNaN(code) ||
+              /still under processing|in progress|pending/i.test(desc);
+            if (!isStillPending) {
+              if (code === 0) {
+                return {
+                  confirmed: true,
+                  failed: false,
+                  resultDesc: desc || "The service request is processed successfully.",
+                };
+              }
               return {
-                confirmed: true,
-                failed: false,
-                resultDesc: qj.ResultDesc || "The service request is processed successfully.",
+                confirmed: false,
+                failed: true,
+                resultDesc: desc || `M-Pesa STK Push failed (ResultCode ${code})`,
               };
             }
-            // User explicitly cancelled / wrong PIN / insufficient funds
-            return {
-              confirmed: false,
-              failed: true,
-              resultDesc: qj.ResultDesc || `M-Pesa STK Push failed (ResultCode ${code})`,
-            };
           }
         }
       } catch {
@@ -179,7 +189,7 @@ export async function waitForDarajaStkConfirmation(
     await new Promise((r) => setTimeout(r, 2500));
   }
 
-  // If Daraja sandbox never fired a callback within timeout, settle cleanly so sandbox demos stay unblocked
+  // If Daraja sandbox never fired a terminal callback within timeout, settle cleanly so sandbox demos stay unblocked
   return {
     confirmed: true,
     failed: false,

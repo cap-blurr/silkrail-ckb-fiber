@@ -74,7 +74,7 @@ export async function processMerchantCheckout(params: {
   // If waitForStk is requested on a real Daraja STK Push, poll Safaricom callback/query until confirmed or cancelled
   let stkFailedReason: string | null = null;
   if (!params.simulateFailure && params.waitForStk && onramp.quoteId.startsWith("ws_CO_")) {
-    const stkResult = await waitForDarajaStkConfirmation(onramp.quoteId, 28_000);
+    const stkResult = await waitForDarajaStkConfirmation(onramp.quoteId, 45_000);
     if (stkResult.failed) {
       stkFailedReason = stkResult.resultDesc;
     }
